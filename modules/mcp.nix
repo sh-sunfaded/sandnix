@@ -11,19 +11,11 @@ let
 
   rev = "e50af2d5a40529a7d5f49310fe8bc31c83a48851c2019e0203ef9388a7963bf5";
 
-  # sandnix-mcp-server is a private repository, so the build cannot download
-  # it. The content hash pins the source wherever it comes from.
-  src = pkgs.requireFile {
-    name = "sandnix-mcp-server-source";
-    hashMode = "recursive";
+  src = pkgs.fetchFromGitHub {
+    owner = "sh-sunfaded";
+    repo = "sandnix-mcp-server";
+    inherit rev;
     hash = "sha256-tTs7fM6/eNSD6c8GFsNqlOqN02RkcZFicbxHcOh08Io=";
-    message = ''
-      The source of sandnix-mcp-server is not in the Nix store. Add it with:
-
-        dir=$(mktemp -d)/sandnix-mcp-server-source && mkdir "$dir"
-        git -C <sandnix-mcp-server checkout> archive ${rev} | tar x -C "$dir"
-        nix-store --add-fixed --recursive sha256 "$dir"
-    '';
   };
 
   # Runs one MCP server container on stdin and stdout.

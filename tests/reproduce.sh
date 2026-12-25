@@ -2,7 +2,6 @@
 # Rebuilds the images and compares them, then applies a sample change to the
 # declaration and checks that only the changed value differs.
 source "$(dirname "$0")/lib.sh"
-add_mcp_source
 
 echo "# rebuild"
 packages=(mcp-server image-broker "${bases[@]/#/image-}")

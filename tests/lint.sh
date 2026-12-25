@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks formatting, scripts and workflows, and evaluates every output for
-# every system. Needs neither Docker nor the MCP server source.
+# every system. Does not need Docker.
 source "$(dirname "$0")/lib.sh"
 cd "$root"
 
