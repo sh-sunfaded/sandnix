@@ -1,6 +1,6 @@
 # sandnix 実装計画
 
-設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側は隔離コンテナと、にちかから分離したMCPサーバ経由でのみ利用する。
+設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。本体のLinuxはRHEL系を基盤とする。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側は隔離コンテナと、にちかから分離したMCPサーバ経由でのみ利用する。
 
 `sandnix`リポジトリはOS・イメージ・隔離と、MCPサーバのビルド・起動設定を担当し、`sandnix-mcp-server`リポジトリはGoのMCPサーバ本体を担当する。sandnixは固定コミットのMCPサーバソースからGoでビルドし、イメージに組み込む。両者の接続契約はstdio、許可ポリシーファイル、短命トークン注入で定義する。
 
@@ -12,8 +12,8 @@
   - 成果物: 設計書、Oracle Cloudリソースの区分、MCP権限方針、リポジトリ境界とMCP接続契約、未決事項の整理
   - 完了条件: Linux OSとしての範囲、Nixの役割、配布形、リソース区分、利用制約、sandnixとsandnix-mcp-serverの責務が確定している
 - ステージ1: Linux OSとイメージの骨格
-  - 成果物: flakeと最小Linuxコンテナイメージ
-  - 完了条件: sandnixとしてイメージをビルド・起動できる
+  - 成果物: flakeとRHEL系を基盤にした最小Linuxコンテナイメージ
+  - 完了条件: RHEL系を基盤にしたsandnixとしてイメージをビルド・起動できる
 - ステージ2: AI向け管理宣言
   - 成果物: 宣言スキーマ、再建・差分検証
   - 完了条件: AIが編集した宣言からOSイメージを再建・検査でき、Nixによる管理のしやすさを確認できる
@@ -30,7 +30,7 @@
 
 - `flake.nix`: inputsとoutputs
 - `flake.lock`: 固定された依存関係
-- `modules/base.nix`: sandnixの最小Linuxユーザーランドとコンテナの基本設定
+- `modules/base.nix`: RHEL系を基盤にしたsandnixの最小Linuxユーザーランドとコンテナの基本設定
 - `modules/declaration.nix`: AIが編集するOS構成宣言のスキーマと検証
 - `modules/runtimes.nix`: オプトインの言語処理系
 - `modules/ai-cli.nix`: AI CLIと秘密情報の扱い
@@ -61,14 +61,14 @@
 
 - 狙い: Nixの宣言からsandnixのLinux OSイメージをビルドする経路を確立する。
 - 対象ファイル: `flake.nix`、`image/container.nix`、`modules/base.nix`。
-- 変更内容: nixpkgsを固定し、aarch64-linuxとx86_64-linuxのoutputsを定義する。sandnixの最小Linux OSモジュールとコンテナイメージのビルドを置く。
+- 変更内容: nixpkgsを固定し、aarch64-linuxとx86_64-linuxのoutputsを定義する。RHEL系を基盤にしたsandnixの最小Linux OSモジュールとコンテナイメージのビルドを置く。
 - 証明するテスト: REDはファイル不足でevalが失敗する状態。GREENは `nix flake show`、`nix eval`、sandnixのLinuxコンテナイメージのビルドが成功する状態。
 
-### タスク2: 最小Linux OS
+### タスク2: RHEL系を基盤にした最小Linux OS
 
-- 狙い: AIエージェントが利用する最小のLinux OSを定義する。
+- 狙い: AIエージェントが利用するRHEL系を基盤にした最小のLinux OSを定義する。
 - 対象ファイル: `modules/base.nix`、`image/container.nix`。
-- 変更内容: デスクトップなしの最小ユーザーランド、不要なサービスの無効化、CLI実行用のエントリポイントを定義する。
+- 変更内容: RHEL系を基盤にし、デスクトップなしの最小ユーザーランド、不要なサービスの無効化、CLI実行用のエントリポイントを定義する。
 - 証明するテスト: REDはsandnixとして起動や基本命令の実行が失敗する状態。GREENはaarch64-linuxのコンテナでsandnixとして起動と基本命令を確認できる状態。
 
 ## ステージ2: AI向け管理宣言
