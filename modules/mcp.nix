@@ -9,14 +9,14 @@
 let
   inherit (config) build;
 
-  rev = "fe0734ef4b5d58f9570d8b67a85ebdfaf69ed9b3fcde44ec40030b50b532e9f1";
+  rev = "e50af2d5a40529a7d5f49310fe8bc31c83a48851c2019e0203ef9388a7963bf5";
 
   # sandnix-mcp-server is a private repository, so the build cannot download
   # it. The content hash pins the source wherever it comes from.
   src = pkgs.requireFile {
     name = "sandnix-mcp-server-source";
     hashMode = "recursive";
-    hash = "sha256-zppnnhCXwdBP+SSnmhSoCFDw5OWf4P0qtmGM6um2HXs=";
+    hash = "sha256-tTs7fM6/eNSD6c8GFsNqlOqN02RkcZFicbxHcOh08Io=";
     message = ''
       The source of sandnix-mcp-server is not in the Nix store. Add it with:
 
@@ -36,6 +36,7 @@ let
       --label="sandnix.session=$SANDNIX_SESSION" \
       ${lib.escapeShellArgs build.brokerArgs} \
       "''${token[@]}" \
+      ${build.approvalArgs "$SANDNIX_SESSION/approvals"} \
       ${build.brokerImage.imageName}:${build.brokerImage.imageTag}
   '';
 in
@@ -45,7 +46,7 @@ in
 
     mcpServer = (pkgs.buildGoModule.override { go = pkgs.go_1_25; }) {
       pname = "sandnix-mcp-server";
-      version = "0.2.0-${lib.substring 0 12 rev}";
+      version = "0.3.0-${lib.substring 0 12 rev}";
       inherit src;
       vendorHash = "sha256-c/GwMk0biLP+wvLZIEvJvolhJ0DN33mAySPwAd5p73I=";
       env.CGO_ENABLED = 0;
@@ -107,6 +108,11 @@ in
         workload=${build.workloadImage.imageName}:${build.workloadImage.imageTag}
         load "$workload" ${build.workloadImage}
         load ${build.brokerImage.imageName}:${build.brokerImage.imageTag} ${build.brokerImage}
+
+        # The broker runs as another user, so its directory is open to all. The
+        # session directory above keeps other users out.
+        install -d -m 0755 "$SANDNIX_SESSION/approvals" "$SANDNIX_SESSION/approvals/decisions"
+        install -d -m 0777 "$SANDNIX_SESSION/approvals/requests"
 
         # Only this subdirectory is mounted into the workload.
         install -d -m 0755 "$SANDNIX_SESSION/mcp"

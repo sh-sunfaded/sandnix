@@ -40,6 +40,12 @@ in
         description = "External connectivity of the workload. Only `none` is implemented.";
       };
 
+      mcp.approvalTimeoutSeconds = mkOption {
+        type = types.ints.between 5 3600;
+        default = 300;
+        description = "How long a destructive call waits for a human before it is denied.";
+      };
+
       mcp.allowedTools = mkOption {
         type = types.listOf (
           types.enum [

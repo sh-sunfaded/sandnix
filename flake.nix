@@ -28,6 +28,7 @@
                 ./modules/base.nix
                 ./modules/security.nix
                 ./modules/oracle-access.nix
+                ./modules/approval.nix
                 ./modules/mcp.nix
                 ./image/container.nix
                 { sandnix = declaration; }
@@ -61,9 +62,10 @@
           supervisor-rhel = builds.rhel.supervisor;
           image-debian = builds.debian.workloadImage;
           image-rhel = builds.rhel.workloadImage;
-          # The broker does not depend on the base.
+          # These do not depend on the base.
           image-broker = builds.debian.brokerImage;
           mcp-server = builds.debian.mcpServer;
+          approve = builds.debian.approve;
         }
       );
 
@@ -80,6 +82,7 @@
             unknownTool.mcp.allowedTools = [ "shell_exec" ];
             tooMuchMemory.resources.memoryMiB = 65536;
             zeroCpus.resources.cpus = 0;
+            endlessApproval.mcp.approvalTimeoutSeconds = 0;
             openNetwork.network = "bridge";
             sharedCompartment.oracle = {
               nichikaCompartments = [ "shared" ];

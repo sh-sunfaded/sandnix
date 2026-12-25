@@ -53,6 +53,7 @@ for base in "${bases[@]}"; do
   # Keeps stdin open until the answer has arrived.
   answer=$tmp/answer-$base
   : >"$answer"
+  # shellcheck disable=SC2094
   {
     echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
     echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
