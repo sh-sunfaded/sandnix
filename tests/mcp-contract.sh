@@ -178,6 +178,31 @@ check "further signals arrive while it stops" "$repeats" '^[1-9]'
 check "they leave no container and no copy of the secrets" \
   "$copies $(docker ps -aq --filter "label=sandnix.session" | xargs -r docker inspect -f '{{index .Config.Labels "sandnix.session"}}' | grep -c "^$XDG_RUNTIME_DIR/") $(find "$XDG_RUNTIME_DIR" -mindepth 1 | wc -l)" '^1 0 0$'
 
+echo "# a slow container runtime"
+# It starts the workload late, and removes containers after rm has failed.
+cat >"$tmp/slow-docker" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  run*--cidfile=*) sleep 2 ;;
+  rm*)
+    (sleep 1; exec docker "$@") >/dev/null 2>&1 &
+    echo "removal is already in progress" >&2
+    exit 1
+    ;;
+esac
+exec docker "$@"
+EOF
+chmod +x "$tmp/slow-docker"
+export SANDNIX_DOCKER=$tmp/slow-docker
+start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
+early=$(own_containers | wc -l)
+check "a command waits for the workload to start" "$early $(run 'echo early')" '^2 0 false early$'
+wait_containers 3
+stop_session
+check "stopping waits until the containers are gone" \
+  "$(docker ps -aq --filter "label=sandnix.session" | xargs -r docker inspect -f '{{index .Config.Labels "sandnix.session"}}' 2>/dev/null | grep -c "^$XDG_RUNTIME_DIR/")" '^0$'
+unset SANDNIX_DOCKER
+
 echo "# audit log and secrets"
 check "audit log is JSON only" "$(jq -c . "$SANDNIX_AUDIT_LOG" 2>&1 >/dev/null)" '^$'
 check "denials are audited" \
