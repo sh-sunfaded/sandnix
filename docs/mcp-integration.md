@@ -7,11 +7,11 @@
 
 ## プロセス配置
 
-目的は、Vibe Workから隔離コンテナの環境を自由に使えるようにすることである。MCPサーバはVibe WorkのカスタムMCPコネクタからだけ使い、ワークロードコンテナからは使えない。
+目的は、Vibe Workから隔離コンテナの環境を自由に使えるようにすることである。ただし外部公開は行わないため、現時点でクラウド上のVibe Workからは接続できない（「接続できる範囲」を参照）。MCPサーバは、ワークロードコンテナからは使えない。
 
 ```text
-Vibe Work
-  └─ HTTPS（127.0.0.1までの公開は「外部への公開」を参照）
+同じホストのMCPクライアント
+  └─ HTTPS
        └─ supervisor: 127.0.0.1:8443でTCPを中継するだけで、TLSは解かない
             └─ gateway: TLSを終端し、Bearerトークンを検査する
                  └─ stdio
@@ -49,7 +49,7 @@ nix run path:.#supervisor-debian -- \
 - **鍵とトークンをリポジトリのディレクトリに置かない。** `path:.`はディレクトリ全体を、同じホストの全ユーザーが読めるNixストアへコピーする。
 - 証明書、鍵、接続用トークンがそろわなければMCPサーバは起動しない。TLSや認証を無効にする設定はない。
 - これらのオプションをすべて省くと、ワークロードだけが動く。
-- 待ち受けは`127.0.0.1`だけである。ポートは`--gateway-port`で変更できる。
+- 待ち受けは`127.0.0.1`だけで、変更する設定はない。ポートは`--gateway-port`で変更できる。
 - MCPサーバはワークロードと同時に終了する。
 - 証明書とトークンは起動時に読む。交換するときは再起動する。Oracle Cloudの短命トークンが切れた後は、再起動するまでOracle Cloud系の操作を拒否する。
 - ゲートウェイやbrokerが途中で止まると、接続できなくなる。自動では再起動しない。
@@ -88,31 +88,10 @@ Oracle Cloudリソースは「にちか用」と「通常運用用」に分け�
 - Always allowの設定は利用者ごとである。承認画面にもAlways allowの選択肢があるので、選ばないこと。
 - 監査ログの`destructive_call`には、破壊的操作の引数を記録する。これは実行の記録で、承認の記録ではない。
 
-## Vibe Workへの登録
+## 接続できる範囲
 
-登録には管理者の権限が必要である。[公式の手順](https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors)に従い、サーバURLに`https://<ホスト名>/mcp`、認証にHTTP Bearer Tokenを指定する。
-
-接続できたら、`ping`、`workload_exec`の順に確かめ、関数ごとの許可を設定する。
-
-## 外部への公開
-
-Vibe Workは、有効なTLS証明書を持つHTTPSのURLに到達できることを求める。sandnixは`127.0.0.1`でしか待ち受けないため、公開は別の仕組みで行う。TLSをゲートウェイまで通せる[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel)（ベータ版）のTCP転送を使う。
-
-```sh
-host=<マシン名>.<tailnet名>.ts.net
-(umask 077; tailscale cert \
-  --cert-file ~/.config/sandnix/fullchain.pem --key-file ~/.config/sandnix/privkey.pem "$host")
-# 「起動」の手順でsupervisorを起動してから、公開する
-tailscale funnel --tcp=443 tcp://localhost:8443   # Ctrl+Cで公開を止める
-curl -i "https://$host/mcp"                       # 外部の端末から。401なら到達している
-```
-
-- **公開中は、URLを知る誰もが接続を試せる。** 守りは接続用トークンだけである。漏れると、許可したツールをすべて呼び出される。漏れた疑いがあれば、すぐに公開を止め、トークンを作り直して再起動する。
-- `oci_stop_instance`を許可したまま公開しない。トークンを持つ相手には、Vibe Workの手動承認が効かない。
-- ホスト名は公開の証明書の記録（Certificate Transparency）に載るため、秘密にはならない。
-- `--tls-terminated-tcp`や`--https`は使わない。TLSがゲートウェイの手前で解かれる。
-- 証明書を更新したら、supervisorを再起動する。
-- 使わないときは公開を止める。`--bg`を付けると、再起動後も公開が続く。
+- **ゲートウェイは`127.0.0.1`だけで待ち受け、外部公開は行わない。** 接続できるのは、同じホストで動くMCPクライアントだけである。
+- **この方針では、クラウド上のVibe Workからは接続できない。** [公式の手順](https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors)は、サーバにHTTPSで到達できることを求める。Vibe Workとの接続方法は[未決事項](open-issues.md)とし、関数ごとの許可の設定は、接続できるようになった場合の設計として残す。
 
 ## 認証情報
 
