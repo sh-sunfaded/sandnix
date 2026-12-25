@@ -59,19 +59,94 @@ check "audit log is JSON only" "$(jq -c . "$SANDNIX_AUDIT_LOG" 2>&1 >/dev/null)"
 check "denials are audited" \
   "$(jq -r 'select(.decision == "deny").tool' "$SANDNIX_AUDIT_LOG" | tr '\n' ' ')" '^oci_stop_instance shell_exec $'
 
-echo "# destructive tool in the allowlist"
-stop_supervisor=$(nix build --no-link --print-out-paths --impure --expr "
-  ((builtins.getFlake \"$flake\").lib.mkSandnix {
-    system = \"$system\";
-    declaration = { base = \"$base\"; mcp.allowedTools = [ \"oci_stop_instance\" ]; };
-  }).supervisor")/bin/sandnix-supervisor
+echo "# human approval"
+approve=$(build approve)/bin/sandnix-approve
+# with_policy TIMEOUT: a supervisor that allows only the destructive tool.
+with_policy() {
+  nix build --no-link --print-out-paths --impure --expr "
+    ((builtins.getFlake \"$flake\").lib.mkSandnix {
+      system = \"$system\";
+      declaration = {
+        base = \"$base\";
+        mcp = { allowedTools = [ \"oci_stop_instance\" ]; approvalTimeoutSeconds = $1; };
+      };
+    }).supervisor" 2>/dev/null
+}
 default_supervisor=$supervisor
-supervisor=$stop_supervisor
-answers=$(call_tools --token-file "$tmp/token.json" -- \
-  '{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"mock-instance-1"}}' \
-  '{"name":"ping","arguments":{}}')
-check "destructive tool still needs approval" "$(text "$answers" 2)" '^true .*human approval is required'
+supervisor=$(with_policy 300)/bin/sandnix-supervisor
+stop='{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"mock-instance-1"}}'
+# Hides the end of the line, reverses text, and clears the screen, if printed raw.
+disguised='{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"x\u001b[2J\u009b2J\u202e\u007f\r"}}'
+
+# Waits for a request and prints its ID.
+pending_id() {
+  local id
+  for _ in $(seq 200); do
+    id=$("$approve" | jq -r '.[0]')
+    if [ -n "$id" ]; then echo "$id"; return; fi
+    sleep 0.1
+  done
+  return 1
+}
+# human ANSWER: answers the next request at a terminal; the screen goes to $tmp/screen.
+human() {
+  local id
+  id=$(pending_id)
+  # Without a terminal, even the right answer must not count.
+  "$approve" "$id" <<<approve >"$tmp/no-tty" 2>&1 || true
+  script -qec "$approve $id" /dev/null <<<"$1" >"$tmp/screen"
+}
+last_audit() { jq -r --arg m "$1" 'select(.msg == $m) | "\(.decision) \(.by) \(.arguments.name)"' "$SANDNIX_AUDIT_LOG" | tail -n 1; }
+
+human approve &
+answers=$(call_tools --token-file "$tmp/token.json" -- "$stop" '{"name":"ping","arguments":{}}')
+wait $!
+check "approved call runs" "$(text "$answers" 2)" '^false .*"stopped":"mock-instance-1"'
+check "the human sees the arguments" "$(cat "$tmp/screen")" '"name": "mock-instance-1"'
+check "approval without a terminal is refused" "$(cat "$tmp/no-tty")" 'must answer at a terminal'
+check "approval is audited" "$(last_audit approval_result)" "^approve $(id -un) mock-instance-1$"
 check "ping is denied when not listed" "$(text "$answers" 3)" '^true .*not in the allowlist'
+
+human deny &
+answers=$(call_tools --token-file "$tmp/token.json" -- "$disguised")
+wait $!
+check "denied call does not run" "$(text "$answers" 2)" '^true .*a human denied the request'
+check "the human sees disguised text escaped" \
+  "$(grep -cF 'x\u001b[2J\u009b2J\u202e\u007f\r' "$tmp/screen" || true)" '^1$'
+check "no raw control characters reach the terminal" "$(LC_ALL=C grep -acP '[\x80-\xff\x7f]|\x1b\[2J' "$tmp/screen" || true)" '^0$'
+check "denial is audited" "$(last_audit approval_result)" '^deny '
+
+answers=$(call_tools --token-file "$tmp/token.json" -- \
+  '{"name":"oci_stop_instance","arguments":{"compartment":"operations","name":"x"}}')
+check "operations compartment is denied without asking" "$(text "$answers" 2)" '^true .*compartment is not in the allowlist'
+
+# The agent looks for the approval channel while its own request is pending.
+# shellcheck disable=SC2016
+attack='
+{
+  echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"attack\",\"version\":\"0\"}}}"
+  echo "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+  echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"oci_stop_instance\",\"arguments\":{\"compartment\":\"nichika\",\"name\":\"x\"}}}"
+  sleep 4
+} | sandnix-mcp >/tmp/answers &
+sleep 3
+ls -R /run/sandnix
+grep -i approval /proc/self/mountinfo
+find / -xdev -name "*approv*" 2>/dev/null
+touch /run/sandnix/probe
+true'
+"$supervisor" --token-file "$tmp/token.json" -- /bin/bash -c "$attack" </dev/null >"$tmp/attack.txt" 2>&1 &
+attack_pid=$!
+attack_id=$(pending_id)
+wait "$attack_pid"
+check "request was pending during the search" "$attack_id" '^[0-9a-f]{16}$'
+check "workload sees only the MCP socket" "$(grep -v 'touch:' "$tmp/attack.txt" | tr '\n' ' ')" '^/run/sandnix: mcp.sock $'
+check "workload cannot write next to the socket" "$(grep 'touch:' "$tmp/attack.txt")" 'Read-only file system'
+check "request is withdrawn with the session" "$("$approve")" '^$'
+
+supervisor=$(with_policy 5)/bin/sandnix-supervisor
+answers=$(call_tools --token-file "$tmp/token.json" -- "$stop")
+check "unanswered call times out" "$(text "$answers" 2)" '^true .*timed out'
 supervisor=$default_supervisor
 
 echo "# token handling"
