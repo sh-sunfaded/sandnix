@@ -1,4 +1,4 @@
-# OCI images: the workload, and the broker that holds the MCP server.
+# OCI images: the workload, and the MCP server, which runs as broker and gateway.
 { config, pkgs, ... }:
 let
   inherit (config) build;
@@ -7,8 +7,7 @@ let
   # Kept out of /bin and /lib: they are symlinks in both bases, and a directory
   # in a later layer would replace them.
   workloadFiles = pkgs.runCommand "sandnix-workload-files" { } ''
-    mkdir -p $out/usr/local/bin $out/etc/sandnix
-    ln -s ${build.mcpClientShim} $out/usr/local/bin/sandnix-mcp
+    mkdir -p $out/etc/sandnix
     ln -s ${
       pkgs.writeText "declaration.json" (builtins.toJSON { inherit (cfg) base resources network; })
     } $out/etc/sandnix/declaration.json

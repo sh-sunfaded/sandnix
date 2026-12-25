@@ -40,12 +40,6 @@ in
         description = "External connectivity of the workload. Only `none` is implemented.";
       };
 
-      mcp.approvalTimeoutSeconds = mkOption {
-        type = types.ints.between 5 3600;
-        default = 300;
-        description = "How long a destructive call waits for a human before it is denied.";
-      };
-
       mcp.allowedTools = mkOption {
         type = types.listOf (
           types.enum [
@@ -59,8 +53,9 @@ in
           "oci_list_instances"
         ];
         description = ''
-          Tools the MCP server may run; everything else is denied. Listing a
-          destructive tool does not waive the human approval it needs.
+          Tools the MCP server may run; everything else is denied. Before listing
+          oci_stop_instance, keep it on manual approval in Vibe Work: sandnix
+          cannot tell whether a human approved a call.
         '';
       };
 

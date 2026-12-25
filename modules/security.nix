@@ -3,7 +3,7 @@
 let
   cfg = config.sandnix;
 
-  # Applies to every container, including the broker.
+  # Applies to every container, including the broker and the gateway.
   common = [
     # Without it the runtime warns on a mismatch, and the broker's warnings
     # would end up in the audit log.
@@ -25,11 +25,24 @@ let
       "--memory-swap=${toString memoryMiB}m"
       "--pids-limit=${toString pids}"
     ];
+  mcpArgs =
+    common
+    ++ limits {
+      cpus = 1;
+      memoryMiB = 256;
+      pids = 64;
+    }
+    ++ [
+      "--network=none"
+      # MCP messages must not be copied into the runtime's log files.
+      "--log-driver=none"
+    ];
 in
 {
   build = {
     workloadUser = "65532:65532";
     brokerUser = "65533:65533";
+    gatewayUser = "65531:65531";
 
     workloadArgs =
       common
@@ -42,20 +55,11 @@ in
         "--tmpfs=/home/nichika:rw,nosuid,nodev,size=256m,mode=0700,uid=65532,gid=65532"
       ];
 
-    brokerArgs =
-      common
-      ++ limits {
-        cpus = 1;
-        memoryMiB = 256;
-        pids = 64;
-      }
-      ++ [
-        "--user=${config.build.brokerUser}"
-        # The Oracle Cloud adapter is a mock. A real one needs a route to the
-        # nichika side only.
-        "--network=none"
-        # MCP messages must not be copied into the runtime's log files.
-        "--log-driver=none"
-      ];
+    # The Oracle Cloud adapter is a mock. A real one needs a route to the
+    # nichika side only.
+    brokerArgs = mcpArgs ++ [ "--user=${config.build.brokerUser}" ];
+
+    # Reached through a Unix socket, so it needs no network either.
+    gatewayArgs = mcpArgs ++ [ "--user=${config.build.gatewayUser}" ];
   };
 }
