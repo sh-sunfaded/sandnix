@@ -41,7 +41,13 @@ let
   # a command line on the host.
   workloadExec = pkgs.writeShellScript "sandnix-workload-exec" ''
     status=0
-    "$SANDNIX_DOCKER" exec --interactive "$(cat "$SANDNIX_SESSION/workload.cid")" \
+    # The gateway answers before the workload runs.
+    for _ in $(seq 100); do
+      workload=$(cat "$SANDNIX_SESSION/workload.cid" 2>/dev/null) || true
+      [ "$("$SANDNIX_DOCKER" inspect --format '{{.State.Running}}' "$workload" 2>/dev/null)" != true ] || break
+      sleep 0.1
+    done
+    "$SANDNIX_DOCKER" exec --interactive "$workload" \
       timeout --kill-after=5 ${toString cfg.mcp.execTimeoutSeconds} \
       bash -c 'exec bash -c "$(cat)"' 2>&1 || status=$?
     printf '\n%s' "$status"
@@ -129,10 +135,16 @@ in
           # A second signal would end the cleanup and leave the secrets behind.
           trap ''' INT TERM HUP
           if [ ''${#pids[@]} -gt 0 ]; then kill "''${pids[@]}" 2>/dev/null || true; fi
-          # Only containers of this session carry this label.
-          "$SANDNIX_DOCKER" ps --all --quiet --filter "label=sandnix.session=$SANDNIX_SESSION" |
-            xargs --no-run-if-empty "$SANDNIX_DOCKER" rm --force >/dev/null || true
+          # Only containers of this session carry this label. Docker may still be
+          # creating or removing them, so repeat until they are gone.
+          for _ in $(seq 100); do
+            containers=$("$SANDNIX_DOCKER" ps --all --quiet --filter "label=sandnix.session=$SANDNIX_SESSION") || true
+            if [ -z "$containers$(jobs -pr)" ]; then break; fi
+            xargs --no-run-if-empty "$SANDNIX_DOCKER" rm --force <<<"$containers" >/dev/null 2>&1 || true
+            sleep 0.1
+          done
           rm -rf "$SANDNIX_SESSION"
+          if [ -n "$containers" ]; then echo "sandnix: containers remain: $containers" >&2; fi
         }
         trap cleanup EXIT
         trap 'exit 143' INT TERM HUP
@@ -195,6 +207,7 @@ in
           --cidfile="$SANDNIX_SESSION/workload.cid" \
           ${lib.escapeShellArgs build.workloadArgs} \
           "$workload" "$@" <&0 &
+        pids+=($!)
         # wait, unlike a foreground command, lets a signal run the cleanup.
         wait $!
       '';
