@@ -22,6 +22,8 @@ nix run path:.#supervisor-debian -- --token-file token.json
 - **`path:`を付ける。** このリポジトリはGitのSHA-256形式で、Nix 2.35.4はこの形式を開けない。`nix flake show`だけでは`unknown object format 'sha256'`で失敗する。
 - **MCPサーバのソースは事前にNixストアへ追加する。** 非公開リポジトリのため、ビルド中には取得できない。検査スクリプトは隣の`../sandnix-mcp-server`（または`MCP_SERVER_DIR`）から固定コミットを自動で追加する。手動の手順はビルドの失敗時に表示される。
 
+GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`main`へのpushのたびに、x86_64とARM64のランナーで同じ検査を実行する。整形、スクリプト、ワークフロー、全システムの評価は`tests/lint.sh`で検査する。
+
 ## 結果
 
 次の表の全項目が、x86_64の実機と、QEMUでエミュレーションしたARM64の両方で成功した。
