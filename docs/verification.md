@@ -4,8 +4,17 @@
 
 ## 環境
 
-- 実施日: 2026-12-25（UTC）
-- ホスト: x86_64 Linux、4コア、メモリ15GB、cgroup v1、Docker 29.10.2（root権限）、Nix 2.35.4
+実施日は2026-12-25（UTC）。
+
+| | 開発環境 | CI（x86_64） | CI（ARM64） |
+| --- | --- | --- | --- |
+| ランナー | クラウドの開発コンテナ | `ubuntu-24.04` | `ubuntu-24.04-arm` |
+| カーネル | 6.18 | 7.0.0 | 7.0.0 |
+| cgroup | v1 | v2 | v2 |
+| Docker | 29.10.2 | 28.0.4 | 28.0.4 |
+| 実行ユーザー | root | 非root | 非root |
+| Nix | 2.35.4 | 2.36.1 | 2.36.1 |
+
 - nixpkgs: `nixos-26.05`（`flake.lock`で固定）
 - MCPサーバ: `modules/mcp.nix`の`rev`のコミット、Go 1.25系、SDK v1.9.1
 
@@ -20,13 +29,25 @@ nix run path:.#supervisor-debian -- --token-file token.json
 ```
 
 - **`path:`を付ける。** このリポジトリはGitのSHA-256形式で、Nix 2.35.4はこの形式を開けない。`nix flake show`だけでは`unknown object format 'sha256'`で失敗する。
-- **MCPサーバのソースは事前にNixストアへ追加する。** 非公開リポジトリのため、ビルド中には取得できない。検査スクリプトは隣の`../sandnix-mcp-server`（または`MCP_SERVER_DIR`）から固定コミットを自動で追加する。手動の手順はビルドの失敗時に表示される。
+- **MCPサーバのソースは事前にNixストアへ追加する。** ビルドは自動でダウンロードしない。検査スクリプトは隣の`../sandnix-mcp-server`（または`MCP_SERVER_DIR`）から固定コミットを自動で追加する。手動の手順はビルドの失敗時に表示される。
 
 GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`main`へのpushのたびに、x86_64とARM64のランナーで同じ検査を実行する。整形、スクリプト、ワークフロー、全システムの評価は`tests/lint.sh`で検査する。
 
 ## 結果
 
-次の表の全項目が、x86_64の実機と、QEMUでエミュレーションしたARM64の両方で成功した。
+CIの初回実行（[sandnix#4](https://github.com/sh-sunfaded/sandnix/pull/4)、コミット`fdab95e`、[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51801011244)）では、エミュレーションなしのx86_64とARM64の両方で、115項目がすべて成功した。
+
+| 検査 | 項目数 | x86_64 | ARM64 |
+| --- | --- | --- | --- |
+| `tests/smoke.sh`（両系統） | 40 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（Debian系） | 34 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（RHEL系） | 34 | 成功 | 成功 |
+| `tests/reproduce.sh`（両系統） | 7 | 成功 | 成功 |
+| ジョブ全体の時間 | | 2分16秒 | 2分13秒 |
+
+`tests/lint.sh`はx86_64だけで実行し、成功した。
+
+検査した内容は次のとおり。全項目が、CIの両アーキテクチャと開発環境で成功した。
 
 | 項目 | Debian系（Debian 13） | RHEL系（AlmaLinux 10） |
 | --- | --- | --- |
@@ -62,9 +83,9 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 
 表の値はx86_64のもの。supervisorの起動から終了まで（x86_64、Debian系、`true`を実行、1回測定、イメージ読み込み済み）は0.41秒だった。
 
-### ARM64の検証方法
+### x86_64ホストでARM64を検査する方法
 
-x86_64ホストにQEMU 8.2.2（`qemu-user-static`）を`binfmt_misc`の`F`フラグ付きで登録し、次のように実行した。
+ARM64の検証はCIの実機ランナーで行う。手元にARM64ホストがない場合は、x86_64ホストにQEMU 8.2.2（`qemu-user-static`）を`binfmt_misc`の`F`フラグ付きで登録し、次のように実行できる。
 
 ```sh
 export NIX_CONFIG="extra-platforms = aarch64-linux"
@@ -73,15 +94,14 @@ SYSTEM=aarch64-linux tests/mcp-contract.sh   # BASES=rhel でも実行
 SYSTEM=aarch64-linux tests/reproduce.sh
 ```
 
-確認できたのは、ARM64のバイナリとイメージが正しくビルドされ、動作することである。カーネルはx86_64のままなので、隔離と制限の結果はARM64カーネルでの動作を示さない。起動時間などの性能も測定していない。
+この方法で分かるのは、ARM64のバイナリとイメージが動くことだけである。カーネルはx86_64のままなので、隔離と制限はCIの結果で判断する。
 
 ## 未検証
 
-- **ARM64の実機。** Oracle CloudのARM64インスタンスでの、カーネルによる隔離と制限、性能、6GBメモリでの動作。ARM64ホストではエミュレーションなしで同じ検査スクリプトを実行できる。
+- **Oracle CloudのARM64インスタンス。** 6GBメモリでの動作と性能。CIのARM64ランナーは別のクラウドの仮想マシンで、この条件を再現しない。
 - RHEL本体とUBI。AlmaLinuxで代用した。
-- Podman、rootless Docker、cgroup v2、SELinuxが有効なホスト。
+- Podman、rootless Docker、SELinuxが有効なホスト。
 - リソース上限に達したときの挙動。
-- 固定コミットのGitHubからの取得。未pushのため、ローカルのチェックアウトを使った。
 
 ## 未実装
 
