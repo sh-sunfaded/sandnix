@@ -166,6 +166,18 @@ refused "a short client token is rejected" 'gateway did not start' "${gateway_ar
 check "without gateway options, no MCP server runs" \
   "$("$supervisor" -- echo started 2>&1 </dev/null)" '^started$'
 
+echo "# stopping"
+start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
+wait_containers 3
+copies=$(find "$XDG_RUNTIME_DIR" -name tls.key | wc -l)
+kill "$session_pid"
+repeats=0
+while sleep 0.05 && kill "$session_pid" 2>/dev/null; do repeats=$((repeats + 1)); done
+wait "$session_pid" || true
+check "further signals arrive while it stops" "$repeats" '^[1-9]'
+check "they leave no container and no copy of the secrets" \
+  "$copies $(docker ps -aq --filter "label=sandnix.session" | xargs -r docker inspect -f '{{index .Config.Labels "sandnix.session"}}' | grep -c "^$XDG_RUNTIME_DIR/") $(find "$XDG_RUNTIME_DIR" -mindepth 1 | wc -l)" '^1 0 0$'
+
 echo "# audit log and secrets"
 check "audit log is JSON only" "$(jq -c . "$SANDNIX_AUDIT_LOG" 2>&1 >/dev/null)" '^$'
 check "denials are audited" \

@@ -126,6 +126,8 @@ in
         pids=()
 
         cleanup() {
+          # A second signal would end the cleanup and leave the secrets behind.
+          trap ''' INT TERM HUP
           if [ ''${#pids[@]} -gt 0 ]; then kill "''${pids[@]}" 2>/dev/null || true; fi
           # Only containers of this session carry this label.
           "$SANDNIX_DOCKER" ps --all --quiet --filter "label=sandnix.session=$SANDNIX_SESSION" |
