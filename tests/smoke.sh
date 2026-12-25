@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Builds and starts each base, then checks isolation, limits and ping.
+# Builds and starts each base, then checks isolation, limits and ping over HTTPS.
 # BASES="debian" limits the run to one base.
 source "$(dirname "$0")/lib.sh"
 export SANDNIX_AUDIT_LOG=$tmp/audit.log
+gateway_setup
 
 # Runs inside the workload; prints KEY=VALUE lines.
 # shellcheck disable=SC2016
@@ -49,34 +50,20 @@ for base in "${bases[@]}"; do
   check "process limit is 512" "$(get pids)" '^512$'
   check "no container runtime socket" "$(get docker)" '^absent$'
 
-  # Keeps stdin open until the answer has arrived.
-  answer=$tmp/answer-$base
-  : >"$answer"
-  # shellcheck disable=SC2094
-  {
-    echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
-    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-    echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping","arguments":{}}}'
-    for _ in $(seq 300); do
-      grep -q '"id":2' "$answer" && break
-      sleep 0.1
-    done
-  } | "$supervisor" -- sandnix-mcp >"$answer"
-  check "ping answers over stdio" \
-    "$(jq -r 'select(.id == 2).result.structuredContent.pong' "$answer")" '^pong$'
+  start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
+  check "ping answers over HTTPS" "$(call ping '{}')" '^false .*pong'
+  wait_containers 3
+  containers=$(own_containers)
+  check "workload, broker and gateway are running" "$(wc -l <<<"$containers")" '^3$'
 
   # SIGTERM must remove the containers, not leave them running unsupervised.
-  "$supervisor" -- sleep 300 </dev/null &
-  pid=$!
-  for _ in $(seq 50); do
-    containers=$(own_containers)
-    [ -n "$containers" ] && break
-    sleep 0.1
-  done
-  check "workload is running" "$containers" '^[0-9a-f]+$'
-  kill "$pid"
-  wait "$pid" || true
-  check "SIGTERM removes the workload" "$(docker ps -aq --no-trunc | grep -F "$containers" || true)" '^$'
+  stop_session
+  check "SIGTERM removes the containers" "$(docker ps -aq | grep -F "$containers" || true)" '^$'
   check "SIGTERM removes the session directory" "$(ls "$XDG_RUNTIME_DIR")" '^$'
+  if curl -s --noproxy '*' "telnet://127.0.0.1:$port" </dev/null; then
+    fail "SIGTERM closes the port"
+  else
+    pass "SIGTERM closes the port"
+  fi
 done
 finish

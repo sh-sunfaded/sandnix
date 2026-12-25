@@ -1,5 +1,5 @@
 # Builds the MCP server from a pinned commit, and the supervisor that runs it
-# outside the workload container.
+# outside the workload container, behind an HTTPS gateway on the host's loopback.
 {
   config,
   lib,
@@ -9,16 +9,18 @@
 let
   inherit (config) build;
 
-  rev = "e50af2d5a40529a7d5f49310fe8bc31c83a48851c2019e0203ef9388a7963bf5";
+  rev = "da2d78f6099d0c79c459c785bb1aa1a5c40ba0f4d8c7bf91b849c98eed75c7d6";
 
   src = pkgs.fetchFromGitHub {
     owner = "sh-sunfaded";
     repo = "sandnix-mcp-server";
     inherit rev;
-    hash = "sha256-tTs7fM6/eNSD6c8GFsNqlOqN02RkcZFicbxHcOh08Io=";
+    hash = "sha256-jKiMQIKutCrGUJyO0j/8CCXOCtY8X1l5Lm73udCqGf4=";
   };
 
-  # Runs one MCP server container on stdin and stdout.
+  image = "${build.brokerImage.imageName}:${build.brokerImage.imageTag}";
+
+  # Decides on every call. Gets the Oracle Cloud token, and no key of the gateway.
   broker = pkgs.writeShellScript "sandnix-broker" ''
     token=()
     if [ -e "$SANDNIX_SESSION/token.json" ]; then
@@ -28,8 +30,21 @@ let
       --label="sandnix.session=$SANDNIX_SESSION" \
       ${lib.escapeShellArgs build.brokerArgs} \
       "''${token[@]}" \
-      ${build.approvalArgs "$SANDNIX_SESSION/approvals"} \
-      ${build.brokerImage.imageName}:${build.brokerImage.imageTag}
+      ${image}
+  '';
+
+  # Terminates TLS and checks the client's token. Never gets the Oracle Cloud token.
+  gateway = pkgs.writeShellScript "sandnix-gateway" ''
+    exec "$SANDNIX_DOCKER" run --rm --interactive --pull=never \
+      --label="sandnix.session=$SANDNIX_SESSION" \
+      ${lib.escapeShellArgs build.gatewayArgs} \
+      --volume="$SANDNIX_SESSION/gateway-secrets:/run/secrets:ro" \
+      --volume="$SANDNIX_SESSION/gateway:/run/gateway" \
+      --env=SANDNIX_TLS_CERT_FILE=/run/secrets/tls.crt \
+      --env=SANDNIX_TLS_KEY_FILE=/run/secrets/tls.key \
+      --env=SANDNIX_GATEWAY_TOKEN_FILE=/run/secrets/token \
+      --env=SANDNIX_GATEWAY_SOCKET=/run/gateway/gateway.sock \
+      ${image} gateway
   '';
 in
 {
@@ -38,18 +53,12 @@ in
 
     mcpServer = (pkgs.buildGoModule.override { go = pkgs.go_1_25; }) {
       pname = "sandnix-mcp-server";
-      version = "0.3.0-${lib.substring 0 12 rev}";
+      version = "0.4.0-${lib.substring 0 12 rev}";
       inherit src;
       vendorHash = "sha256-c/GwMk0biLP+wvLZIEvJvolhJ0DN33mAySPwAd5p73I=";
       env.CGO_ENABLED = 0;
       meta.mainProgram = "sandnix-mcp-server";
     };
-
-    # The agent starts this as its stdio MCP server. It only reaches the
-    # supervisor's socket; the server itself runs in another container.
-    mcpClientShim = pkgs.writeShellScript "sandnix-mcp" ''
-      exec ${lib.getExe pkgs.socat} -t 10 STDIO UNIX-CONNECT:/run/sandnix/mcp.sock
-    '';
 
     supervisor = pkgs.writeShellApplication {
       name = "sandnix-supervisor";
@@ -59,15 +68,38 @@ in
         pkgs.socat
       ];
       text = ''
-        usage="usage: sandnix-supervisor [--token-file FILE] [-- COMMAND...]"
+        usage="usage: sandnix-supervisor [OPTIONS] [-- COMMAND...]
+          --tls-cert FILE            certificate chain of the MCP gateway (PEM)
+          --tls-key FILE             its private key (PEM)
+          --gateway-token-file FILE  bearer token that MCP clients must send
+          --gateway-port PORT        loopback port of the gateway (default 8443)
+          --token-file FILE          short-lived Oracle Cloud token for the broker
+        Without the first three options, no MCP server runs."
+        tls_cert=
+        tls_key=
+        gateway_token=
         token_file=
+        port=8443
         while [ $# -gt 0 ]; do
           case $1 in
+            --tls-cert) tls_cert=''${2:?$usage}; shift 2 ;;
+            --tls-key) tls_key=''${2:?$usage}; shift 2 ;;
+            --gateway-token-file) gateway_token=''${2:?$usage}; shift 2 ;;
+            --gateway-port) port=''${2:?$usage}; shift 2 ;;
             --token-file) token_file=''${2:?$usage}; shift 2 ;;
             --) shift; break ;;
             *) echo "$usage" >&2; exit 2 ;;
           esac
         done
+        mcp=
+        if [ -n "$tls_cert$tls_key$gateway_token$token_file" ]; then
+          mcp=1
+          if [ -z "$tls_cert" ] || [ -z "$tls_key" ] || [ -z "$gateway_token" ]; then
+            echo "sandnix: the MCP gateway needs --tls-cert, --tls-key and --gateway-token-file" >&2
+            exit 2
+          fi
+        fi
+        [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || { echo "$usage" >&2; exit 2; }
 
         # Docker comes from the host.
         export SANDNIX_DOCKER=''${SANDNIX_DOCKER:-docker}
@@ -77,10 +109,10 @@ in
         mkdir -p "$(dirname "$audit_log")"
         SANDNIX_SESSION=$(mktemp -d "''${XDG_RUNTIME_DIR:-/tmp}/sandnix.XXXXXXXX")
         export SANDNIX_SESSION
-        listener=
+        pids=()
 
         cleanup() {
-          if [ -n "$listener" ]; then kill "$listener" 2>/dev/null || true; fi
+          if [ ''${#pids[@]} -gt 0 ]; then kill "''${pids[@]}" 2>/dev/null || true; fi
           # Only containers of this session carry this label.
           "$SANDNIX_DOCKER" ps --all --quiet --filter "label=sandnix.session=$SANDNIX_SESSION" |
             xargs --no-run-if-empty "$SANDNIX_DOCKER" rm --force >/dev/null || true
@@ -101,29 +133,41 @@ in
         load "$workload" ${build.workloadImage}
         load ${build.brokerImage.imageName}:${build.brokerImage.imageTag} ${build.brokerImage}
 
-        # The broker runs as another user, so its directory is open to all. The
-        # session directory above keeps other users out.
-        install -d -m 0755 "$SANDNIX_SESSION/approvals" "$SANDNIX_SESSION/approvals/decisions"
-        install -d -m 0777 "$SANDNIX_SESSION/approvals/requests"
+        if [ -n "$mcp" ]; then
+          # The gateway runs as another user, so its files are open to all. The
+          # session directory above keeps other users out.
+          install -d -m 0755 "$SANDNIX_SESSION/gateway-secrets"
+          install -m 0444 "$tls_cert" "$SANDNIX_SESSION/gateway-secrets/tls.crt"
+          install -m 0444 "$tls_key" "$SANDNIX_SESSION/gateway-secrets/tls.key"
+          install -m 0444 "$gateway_token" "$SANDNIX_SESSION/gateway-secrets/token"
+          install -d -m 0777 "$SANDNIX_SESSION/gateway"
+          socket=$SANDNIX_SESSION/gateway/gateway.sock
 
-        # Only this subdirectory is mounted into the workload.
-        install -d -m 0755 "$SANDNIX_SESSION/mcp"
-        socket=$SANDNIX_SESSION/mcp/mcp.sock
-        # -d0: the log holds the broker's JSON lines, not socat's warnings.
-        socat -d0 -t 10 "UNIX-LISTEN:$socket,fork,max-children=4,mode=0666" EXEC:${broker} 2>>"$audit_log" &
-        listener=$!
-        for _ in $(seq 50); do
-          [ -S "$socket" ] && break
-          sleep 0.1
-        done
-        [ -S "$socket" ] || { echo "sandnix: MCP socket did not appear" >&2; exit 1; }
+          # Connects their stdin and stdout.
+          # -d0: the log holds JSON lines, not socat's warnings.
+          socat -d0 -t 10 EXEC:${broker} EXEC:${gateway} 2>>"$audit_log" &
+          pids+=($!)
+          for _ in $(seq 100); do
+            if [ -S "$socket" ] || ! kill -0 "''${pids[0]}" 2>/dev/null; then break; fi
+            sleep 0.1
+          done
+          [ -S "$socket" ] || { echo "sandnix: the MCP gateway did not start, see $audit_log" >&2; exit 1; }
 
+          # Loopback only. Whatever makes this reachable for Vibe Work is outside
+          # sandnix, and sees only TLS.
+          socat -d0 -t 10 "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork,max-children=32" "UNIX-CONNECT:$socket" &
+          pids+=($!)
+          sleep 0.3
+          kill -0 "''${pids[1]}" 2>/dev/null || { echo "sandnix: cannot listen on 127.0.0.1:$port" >&2; exit 1; }
+          echo "sandnix: MCP gateway at https://127.0.0.1:$port/mcp" >&2
+        fi
+
+        # Nothing of the session is mounted here: the workload has no MCP access.
         tty=()
         if [ -t 0 ] && [ -t 1 ]; then tty=(--tty); fi
         "$SANDNIX_DOCKER" run --rm --interactive "''${tty[@]}" --pull=never \
           --label="sandnix.session=$SANDNIX_SESSION" \
           ${lib.escapeShellArgs build.workloadArgs} \
-          --volume="$SANDNIX_SESSION/mcp:/run/sandnix:ro" \
           "$workload" "$@" <&0 &
         # wait, unlike a foreground command, lets a signal run the cleanup.
         wait $!

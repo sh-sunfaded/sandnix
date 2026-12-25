@@ -14,7 +14,7 @@ in
     policyFile = pkgs.writeText "sandnix-policy.json" (
       builtins.toJSON {
         version = 1;
-        inherit (cfg.mcp) allowedTools approvalTimeoutSeconds;
+        inherit (cfg.mcp) allowedTools;
         allowedCompartments = cfg.oracle.nichikaCompartments;
       }
     );

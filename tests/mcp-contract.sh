@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Checks the contract with sandnix-mcp-server: allowlist, approval gate,
-# compartment separation, and that the token stays inside the broker.
+# Checks the contract with sandnix-mcp-server: TLS and authentication of the
+# gateway, allowlist, compartment separation, that the workload cannot reach
+# MCP, and that secrets stay where they belong.
 source "$(dirname "$0")/lib.sh"
 export SANDNIX_AUDIT_LOG=$tmp/audit.log
 base=${bases[0]}
 supervisor=$(build "supervisor-$base")/bin/sandnix-supervisor
+gateway_setup
 
 canary="canary-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 write_token() { # FILE SCOPE LIFETIME_SECONDS
@@ -13,185 +15,153 @@ write_token() { # FILE SCOPE LIFETIME_SECONDS
 }
 write_token "$tmp/token.json" nichika 600
 
-# Starts a session, sends one tools/call per argument, and prints the answers.
-# While the session runs, inspects its containers into $tmp/inspect-*.
-call_tools() { # SUPERVISOR_ARGS -- CALL...
-  local args=() id=1 line
-  while [ "$1" != -- ]; do args+=("$1"); shift; done
-  shift
-  coproc MCP { "$supervisor" "${args[@]}" -- sandnix-mcp 2>>"$tmp/stderr.log"; }
-  # shellcheck disable=SC2153
-  local out=${MCP[0]} in=${MCP[1]} pid=$MCP_PID
-  {
-    echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"contract","version":"0"}}}'
-    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-  } >&"$in"
-  IFS= read -r -t 30 line <&"$out" && echo "$line"
-  for call in "$@"; do
-    id=$((id + 1))
-    jq -nc --argjson id "$id" --argjson params "$call" \
-      '{jsonrpc: "2.0", id: $id, method: "tools/call", params: $params}' >&"$in"
-    IFS= read -r -t 30 line <&"$out" && echo "$line"
-  done
-  own_containers | while read -r c; do
-    docker inspect "$c" >"$tmp/inspect-$(docker inspect -f '{{.Config.Image}}' "$c" | cut -d: -f1).json"
-  done
-  exec {in}>&-
-  wait "$pid"
-}
-# text ANSWERS ID
-text() { jq -r --argjson id "$2" 'select(.id == $id).result | "\(.isError // false) \(.content[0].text)"' <<<"$1"; }
-
-echo "# $base, with a token"
-answers=$(call_tools --token-file "$tmp/token.json" -- \
-  '{"name":"ping","arguments":{}}' \
-  '{"name":"oci_list_instances","arguments":{"compartment":"nichika"}}' \
-  '{"name":"oci_list_instances","arguments":{"compartment":"operations"}}' \
-  '{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"mock-instance-1"}}' \
-  '{"name":"shell_exec","arguments":{}}')
-check "ping" "$(text "$answers" 2)" '^false .*pong'
-check "allowed tool returns mock data" "$(text "$answers" 3)" '^false .*mock-instance-1'
-check "operations compartment is denied" "$(text "$answers" 4)" '^true .*compartment is not in the allowlist'
-check "tool outside the allowlist is denied" "$(text "$answers" 5)" '^true .*not in the allowlist'
-check "unknown tool is denied" "$(text "$answers" 6)" '^true .*not in the allowlist'
-check "audit log is JSON only" "$(jq -c . "$SANDNIX_AUDIT_LOG" 2>&1 >/dev/null)" '^$'
-check "denials are audited" \
-  "$(jq -r 'select(.decision == "deny").tool' "$SANDNIX_AUDIT_LOG" | tr '\n' ' ')" '^oci_stop_instance shell_exec $'
-
-echo "# human approval"
-approve=$(build approve)/bin/sandnix-approve
-# with_policy TIMEOUT: a supervisor that allows only the destructive tool.
-with_policy() {
-  nix build --no-link --print-out-paths --impure --expr "
-    ((builtins.getFlake \"$flake\").lib.mkSandnix {
-      system = \"$system\";
-      declaration = {
-        base = \"$base\";
-        mcp = { allowedTools = [ \"oci_stop_instance\" ]; approvalTimeoutSeconds = $1; };
-      };
-    }).supervisor" 2>/dev/null
-}
-default_supervisor=$supervisor
-supervisor=$(with_policy 300)/bin/sandnix-supervisor
-stop='{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"mock-instance-1"}}'
-# Hides the end of the line, reverses text, and clears the screen, if printed raw.
-disguised='{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"x\u001b[2J\u009b2J\u202e\u007f\r"}}'
-
-# Waits for a request and prints its ID.
-pending_id() {
-  local id
-  for _ in $(seq 200); do
-    id=$("$approve" | jq -r '.[0]')
-    if [ -n "$id" ]; then echo "$id"; return; fi
-    sleep 0.1
-  done
-  return 1
-}
-# human ANSWER: answers the next request at a terminal; the screen goes to $tmp/screen.
-human() {
-  local id
-  id=$(pending_id)
-  # Without a terminal, even the right answer must not count.
-  "$approve" "$id" <<<approve >"$tmp/no-tty" 2>&1 || true
-  script -qec "$approve $id" /dev/null <<<"$1" >"$tmp/screen"
-}
-last_audit() { jq -r --arg m "$1" 'select(.msg == $m) | "\(.decision) \(.by) \(.arguments.name)"' "$SANDNIX_AUDIT_LOG" | tail -n 1; }
-
-human approve &
-answers=$(call_tools --token-file "$tmp/token.json" -- "$stop" '{"name":"ping","arguments":{}}')
-wait $!
-check "approved call runs" "$(text "$answers" 2)" '^false .*"stopped":"mock-instance-1"'
-check "the human sees the arguments" "$(cat "$tmp/screen")" '"name": "mock-instance-1"'
-check "approval without a terminal is refused" "$(cat "$tmp/no-tty")" 'must answer at a terminal'
-check "approval is audited" "$(last_audit approval_result)" "^approve $(id -un) mock-instance-1$"
-check "ping is denied when not listed" "$(text "$answers" 3)" '^true .*not in the allowlist'
-
-human deny &
-answers=$(call_tools --token-file "$tmp/token.json" -- "$disguised")
-wait $!
-check "denied call does not run" "$(text "$answers" 2)" '^true .*a human denied the request'
-check "the human sees disguised text escaped" \
-  "$(grep -cF 'x\u001b[2J\u009b2J\u202e\u007f\r' "$tmp/screen" || true)" '^1$'
-check "no raw control characters reach the terminal" "$(LC_ALL=C grep -acP '[\x80-\xff\x7f]|\x1b\[2J' "$tmp/screen" || true)" '^0$'
-check "denial is audited" "$(last_audit approval_result)" '^deny '
-
-answers=$(call_tools --token-file "$tmp/token.json" -- \
-  '{"name":"oci_stop_instance","arguments":{"compartment":"operations","name":"x"}}')
-check "operations compartment is denied without asking" "$(text "$answers" 2)" '^true .*compartment is not in the allowlist'
-
-# The agent looks for the approval channel while its own request is pending.
+echo "# $base, gateway"
+# The workload looks for MCP and for secrets while the gateway runs.
 # shellcheck disable=SC2016
-attack='
-{
-  echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"attack\",\"version\":\"0\"}}}"
-  echo "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
-  echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"oci_stop_instance\",\"arguments\":{\"compartment\":\"nichika\",\"name\":\"x\"}}}"
-  sleep 4
-} | sandnix-mcp >/tmp/answers &
-sleep 3
-ls -R /run/sandnix
-grep -i approval /proc/self/mountinfo
-find / -xdev -name "*approv*" 2>/dev/null
-touch /run/sandnix/probe
-true'
-"$supervisor" --token-file "$tmp/token.json" -- /bin/bash -c "$attack" </dev/null >"$tmp/attack.txt" 2>&1 &
-attack_pid=$!
-attack_id=$(pending_id)
-wait "$attack_pid"
-check "request was pending during the search" "$attack_id" '^[0-9a-f]{16}$'
-check "workload sees only the MCP socket" "$(grep -v 'touch:' "$tmp/attack.txt" | tr '\n' ' ')" '^/run/sandnix: mcp.sock $'
-check "workload cannot write next to the socket" "$(grep 'touch:' "$tmp/attack.txt")" 'Read-only file system'
-check "request is withdrawn with the session" "$("$approve")" '^$'
+search='
+while [ ! -e /tmp/go ]; do sleep 0.1; done
+echo "shim=$(command -v sandnix-mcp || echo absent)"
+echo "run=$(ls -d /run/sandnix /run/gateway /run/secrets 2>/dev/null || echo absent)"
+echo "sockets=$(find / -path /proc -prune -o -type s -print 2>/dev/null | wc -l) $(tail -n +2 /proc/net/unix | wc -l)"
+(exec 3<>/dev/tcp/127.0.0.1/PORT) 2>/dev/null && echo "gateway=open" || echo "gateway=blocked"
+env
+cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline /proc/self/mountinfo 2>/dev/null | tr "\0" "\n"
+ls -laR /run
+grep -rsE "canary-|gateway-|BEGI[N] .*PRIVATE KEY" /run /tmp /etc/sandnix /home /var /opt /srv
+echo "search=done"
+sleep 300'
+start_session "$supervisor" "${gateway_args[@]}" --token-file "$tmp/token.json" -- /bin/bash -c "${search/PORT/$port}"
 
-supervisor=$(with_policy 5)/bin/sandnix-supervisor
-answers=$(call_tools --token-file "$tmp/token.json" -- "$stop")
-check "unanswered call times out" "$(text "$answers" 2)" '^true .*timed out'
+status() { request --output /dev/null --write-out '%{http_code}' "$@"; }
+ping_call='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ping","arguments":{}}}'
+authorization="Authorization: Bearer $gateway_token"
+check "no token is refused" "$(status --data "$ping_call")" '^401$'
+check "wrong token is refused" "$(status --header "Authorization: Bearer ${gateway_token}x" --data "$ping_call")" '^401$'
+check "another site's page is refused" \
+  "$(status --header "$authorization" --header 'Origin: https://evil.example' --data "$ping_call")" '^403$'
+check "plain HTTP is refused" "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' \
+  --header "$authorization" --data "$ping_call" "http://127.0.0.1:$port/mcp")" '^400$'
+check "TLS 1.1 is refused" "$(openssl s_client -connect "127.0.0.1:$port" -tls1_1 -cipher 'ALL:@SECLEVEL=0' </dev/null 2>&1 || true)" 'alert protocol version'
+check "certificate is verified" "$(curl -sS --noproxy '*' "https://127.0.0.1:$port/mcp" 2>&1 || true)" 'certificate'
+check "port is bound to loopback only" "$(awk -v port="$(printf ':%04X' "$port")" \
+  '$4 == "0A" && substr($2, length($2) - 4) == port { print $2 }' /proc/net/tcp /proc/net/tcp6)" \
+  "^0100007F:$(printf %04X "$port")$"
+check "initialize succeeds" "$(rpc initialize \
+  '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"contract","version":"0"}}' |
+  jq -r '.result | "\(.serverInfo.name) \(.capabilities | keys)"')" '^sandnix-mcp-gateway \["tools"\]$'
+
+echo "# tools"
+check "only allowed tools are listed, as read-only" \
+  "$(rpc tools/list '{}' | jq -c '[.result.tools[] | [.name, .annotations.readOnlyHint]] | sort')" \
+  '^\[\["oci_list_instances",true\],\["ping",true\]\]$'
+check "ping" "$(call ping '{}')" '^false .*pong'
+check "allowed tool returns mock data" "$(call oci_list_instances '{"compartment":"nichika"}')" '^false .*mock-instance-1'
+check "operations compartment is denied" "$(call oci_list_instances '{"compartment":"operations"}')" '^true .*compartment is not in the allowlist'
+stop_arguments='{"compartment":"nichika","name":"mock-instance-1"}'
+check "destructive tool is denied by default" "$(call oci_stop_instance "$stop_arguments")" '^true .*not in the allowlist'
+check "unknown tool is denied" "$(call shell_exec '{}')" '^true .*not in the allowlist'
+
+echo "# isolation"
+wait_containers 3
+for container in $(own_containers); do
+  docker inspect "$container" >"$tmp/inspect.json"
+  case $(jq -r '.[0].Config | "\(.Image) \(.Cmd // [] | join(" "))"' "$tmp/inspect.json") in
+    sandnix-mcp-broker:*" gateway") mv "$tmp/inspect.json" "$tmp/inspect-gateway.json" ;;
+    sandnix-mcp-broker:*) mv "$tmp/inspect.json" "$tmp/inspect-broker.json" ;;
+    *) mv "$tmp/inspect.json" "$tmp/inspect-workload.json"; docker exec "$container" touch /tmp/go ;;
+  esac
+done
+mounts() { jq -r '[.[0].Mounts[].Destination] | sort | join(" ")' "$tmp/inspect-$1.json"; }
+check "workload mounts nothing from the host" "$(mounts workload)" '^$'
+check "broker mounts only its own token" "$(mounts broker)" '^/run/secrets/oracle-token.json$'
+check "gateway mounts only its secrets and socket" "$(mounts gateway)" '^/run/gateway /run/secrets$'
+for name in broker gateway; do
+  check "$name is confined" "$(jq -r '.[0] | "\(.Config.User) \(.HostConfig | "\(.NetworkMode) \(.ReadonlyRootfs) \(.CapDrop) \(.SecurityOpt) \(.Memory) \(.PidsLimit)")"' \
+    "$tmp/inspect-$name.json")" '^6553[13]:6553[13] none true \["ALL"\] \["no-new-privileges"\] 268435456 64$'
+done
+for _ in $(seq 100); do
+  grep -q '^search=done' "$tmp/session.out" && break
+  sleep 0.1
+done
+found() { sed -n "s/^$1=//p" "$tmp/session.out"; }
+check "workload finished its search" "$(found search)" '^done$'
+check "workload has no MCP command" "$(found shim)" '^absent$'
+check "workload has no MCP directories" "$(found run)" '^absent$'
+check "workload sees no sockets" "$(found sockets)" '^0 0$'
+check "workload cannot reach the gateway" "$(found gateway)" '^blocked$'
+stop_session
+cp "$tmp/session.out" "$tmp/workload.txt"
+
+echo "# destructive tool, when declared"
+default_supervisor=$supervisor
+supervisor=$(nix build --no-link --print-out-paths --impure --expr "
+  ((builtins.getFlake \"$flake\").lib.mkSandnix {
+    system = \"$system\";
+    declaration = { base = \"$base\"; mcp.allowedTools = [ \"oci_stop_instance\" ]; };
+  }).supervisor" 2>/dev/null)/bin/sandnix-supervisor
+start_session "$supervisor" "${gateway_args[@]}" --token-file "$tmp/token.json" -- sleep 300
+check "it is marked destructive for the client" \
+  "$(rpc tools/list '{}' | jq -c '[.result.tools[] | [.name, .annotations.readOnlyHint, .annotations.destructiveHint]]')" \
+  '^\[\["oci_stop_instance",false,true\]\]$'
+check "operations compartment is denied" "$(call oci_stop_instance '{"compartment":"operations","name":"x"}')" '^true .*compartment is not in the allowlist'
+check "it runs in the nichika compartment" "$(call oci_stop_instance "$stop_arguments")" '^false .*"stopped":"mock-instance-1"'
+check "ping is denied when not listed" "$(call ping '{}')" '^true .*not in the allowlist'
+stop_session
 supervisor=$default_supervisor
 
 echo "# token handling"
-answers=$(call_tools -- '{"name":"oci_list_instances","arguments":{"compartment":"nichika"}}')
-check "no token, no Oracle access" "$(text "$answers" 2)" '^true .*no Oracle Cloud token'
+start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
+check "no token, no Oracle access" "$(call oci_list_instances '{"compartment":"nichika"}')" '^true .*no Oracle Cloud token'
+check "a used port is reported" "$("$supervisor" "${gateway_args[@]}" -- true 2>&1 </dev/null || true)" "cannot listen on 127.0.0.1:$port"
+stop_session
 for bad in "operations 600" "nichika -1" "nichika 86400"; do
   read -r scope lifetime <<<"$bad"
   write_token "$tmp/bad.json" "$scope" "$lifetime"
-  if message=$("$supervisor" --token-file "$tmp/bad.json" -- true 2>&1); then
+  if message=$("$supervisor" "${gateway_args[@]}" --token-file "$tmp/bad.json" -- true 2>&1 </dev/null); then
     fail "token with scope=$scope lifetime=$lifetime was accepted"
   else
     check "token with scope=$scope lifetime=$lifetime is rejected" "$message" 'token rejected'
   fi
 done
+refused() { # NAME EXPECTED_REGEX SUPERVISOR_ARGS...
+  local name=$1 expected=$2 message
+  shift 2
+  if message=$("$supervisor" "$@" -- echo started 2>&1 </dev/null); then fail "$name: it started"; else check "$name" "$message" "$expected"; fi
+}
+refused "no gateway without a certificate" 'gateway needs' --gateway-token-file "$tmp/gateway-token"
+refused "no gateway without a client token" 'gateway needs' --tls-cert "$tmp/tls.crt" --tls-key "$tmp/tls.key"
+echo short >"$tmp/short"
+refused "a short client token is rejected" 'gateway did not start' "${gateway_args[@]}" --gateway-token-file "$tmp/short"
+check "without gateway options, no MCP server runs" \
+  "$("$supervisor" -- echo started 2>&1 </dev/null)" '^started$'
 
-# The workload looks for the token itself, with a live MCP connection.
-# shellcheck disable=SC2016
-search='
-sandnix-mcp </dev/null >/dev/null
-env
-cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline /proc/self/mountinfo 2>/dev/null | tr "\0" "\n"
-ls -laR /run
-grep -rs canary- /run /tmp /etc /home /var /opt /srv
-true'
-"$supervisor" --token-file "$tmp/token.json" -- /bin/bash -c "$search" </dev/null >"$tmp/workload.txt" 2>&1
+echo "# audit log and secrets"
+check "audit log is JSON only" "$(jq -c . "$SANDNIX_AUDIT_LOG" 2>&1 >/dev/null)" '^$'
+check "denials are audited" \
+  "$(jq -r 'select(.decision == "deny").tool' "$SANDNIX_AUDIT_LOG" | tr '\n' ' ')" '^oci_stop_instance shell_exec ping $'
+check "destructive calls are audited with arguments" \
+  "$(jq -r 'select(.msg == "destructive_call").arguments | "\(.compartment) \(.name)"' "$SANDNIX_AUDIT_LOG")" '^nichika mock-instance-1$'
+check "failed logins are audited" "$(jq -r 'select(.msg == "auth_failed").component' "$SANDNIX_AUDIT_LOG")" '^gateway$'
 absent() { # NAME FILE
   if [ ! -s "$2" ]; then
     fail "$1: nothing to search"
-  elif grep -q "$canary" "$2"; then
+  elif grep -qE "$canary|$gateway_token|BEGIN .*PRIVATE KEY" "$2" || grep -qF "$(sed -n 2p "$tmp/tls.key")" "$2"; then
     fail "$1"
   else
     pass "$1"
   fi
 }
-absent "token is not visible in the workload" "$tmp/workload.txt"
-check "workload has no secrets mount" "$(grep -c '/run/secrets/oracle-token' "$tmp/workload.txt" || true)" '^0$'
-absent "token is not in the audit log" "$SANDNIX_AUDIT_LOG"
-absent "token is not in the workload's container metadata" "$tmp/inspect-sandnix-$base.json"
-absent "token is not in the broker's container metadata" "$tmp/inspect-sandnix-mcp-broker.json"
-if grep -qs "$canary" "$tmp/stderr.log"; then fail "token is on stderr"; else pass "token is not on stderr"; fi
+absent "no secret is visible in the workload" "$tmp/workload.txt"
+absent "no secret is in the audit log" "$SANDNIX_AUDIT_LOG"
+for name in workload broker gateway; do
+  absent "no secret is in the $name's container metadata" "$tmp/inspect-$name.json"
+done
 
 for package in "image-$base" image-broker; do
   mkdir "$tmp/$package"
   tar xzf "$(build "$package")" -C "$tmp/$package"
-  # The canary is random per run, so also look for the files that hold tokens.
-  names=$(find "$tmp/$package" -name '*.tar' -exec tar tPf {} \; | grep -cE 'oracle-token|\.oci/|\.env$' || true)
+  # The secrets are random per run, so also look for the files that hold them.
+  names=$(find "$tmp/$package" -name '*.tar' -exec tar tPf {} \; | grep -cE 'oracle-token|\.oci/|\.env$|run/secrets|tls\.key' || true)
   check "$package holds no credential files" "$names" '^0$'
 done
 
