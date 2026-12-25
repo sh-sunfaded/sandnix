@@ -1,8 +1,8 @@
 # sandnix 実装計画
 
-設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。本体のLinuxはLinuxカーネルを共通基盤とし、RHEL系とDebian系を対象とする。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側は隔離コンテナと、にちかから分離したMCPサーバ経由でのみ利用する。
+設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。本体のLinuxはLinuxカーネルを共通基盤とし、RHEL系とDebian系を対象とする。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側のリソースは、Vibe WorkのカスタムMCPコネクタから、ワークロードコンテナと分離したMCPサーバ経由でのみ利用する。
 
-`sandnix`リポジトリはOS・イメージ・隔離と、MCPサーバのビルド・起動設定を担当し、`sandnix-mcp-server`リポジトリはGoのMCPサーバ本体を担当する。sandnixは固定コミットのMCPサーバソースからGoでビルドし、イメージに組み込む。両者の接続契約はstdio、許可ポリシーファイル、短命トークン注入で定義する。
+`sandnix`リポジトリはOS・イメージ・隔離と、MCPサーバのビルド・起動設定を担当し、`sandnix-mcp-server`リポジトリはGoのMCPサーバ本体を担当する。sandnixは固定コミットのMCPサーバソースからGoでビルドし、イメージに組み込む。両者の接続契約は、認証付きHTTPSゲートウェイ、ゲートウェイとbrokerをつなぐstdio、許可ポリシーファイル、短命トークン注入で定義する。
 
 制作はステージ0〜4に分け、各タスクは独立してコミットでき、テストが通る状態を保つ。
 
@@ -52,7 +52,7 @@
 - `modules/oracle-access.nix`: にちか用Oracle Cloudアクセスの許可ポリシーと短命トークン注入
 - `image/container.nix`: Linuxコンテナイメージのビルド
 - `tests/smoke.sh`: 起動・分離の検査
-- `tests/mcp-contract.sh`: `ping`、allowlist、承認ゲート、トークン非混入の契約検査
+- `tests/mcp-contract.sh`: `ping`、TLSと認証、allowlist、ワークロードからのMCP遮断、秘密情報の非混入の契約検査
 - `tests/reproduce.sh`: OSイメージの再建と差分検証
 - `docs/declaration.md`: OS構成宣言の書き方
 - `docs/access-policy.md`: にちか用と通常運用用の権限方針
@@ -63,10 +63,12 @@
 ### sandnix-mcp-server側
 
 - `go.mod`: Go 1.25.0と公式MCP Go SDK v1.9.1の固定
-- `main.go`: stdio MCPサーバのエントリポイント
-- `main_test.go`: 現時点の`ping`のテスト
+- `main.go`: brokerとゲートウェイのエントリポイント
+- `server.go`、`policy.go`、`oracle.go`: broker（ツール、allowlist、トークン検査、Oracle Cloudアダプタ）
+- `gateway.go`: 認証付きHTTPSゲートウェイ
+- `*_test.go`: 単体テスト
 - `README.md`: 使い方とsandnixとの関係
-- `docs/sandnix-integration.md`: stdio、許可ポリシー、トークン注入の接続契約
+- `docs/sandnix-integration.md`: HTTPSゲートウェイ、許可ポリシー、トークン注入の接続契約
 
 ## ステージ1: Linuxカーネルを共通基盤にしたOSとイメージの骨格
 
@@ -113,9 +115,9 @@
 
 - 狙い: にちか用と通常運用用を分け、6GBで安全にワークロードを動かす。
 - 対象ファイル: `modules/security.nix`、`modules/mcp.nix`、`modules/oracle-access.nix`、`tests/smoke.sh`、`tests/mcp-contract.sh`、`docs/access-policy.md`、`docs/mcp-integration.md`。
-- sandnix-mcp-server側の対象ファイル: `main.go`、`main_test.go`、`go.mod`、`README.md`、`docs/sandnix-integration.md`。
-- 変更内容: sandnix側ではコンテナ分離、CPU/メモリ制限、外部接続遮断、MCPサーバのビルド・起動設定、許可ポリシーファイル、短命トークン注入を定義する。MCPサーバ側ではallowlist、承認ゲート、監査ログ、にちか用Oracle Cloudアクセスを実装する。
-- 証明するテスト: REDはスモーク検査で制限や分離、MCP接続契約の欠落を検出する状態。GREENはsandnixイメージに組み込んだMCPサーバがstdioで接続し、にちか用だけが利用でき、通常運用用へのアクセスが拒否され、CPU/メモリ制限、外部接続遮断、トークン非混入を確認できる状態。
+- sandnix-mcp-server側の対象ファイル: `main.go`、`server.go`、`policy.go`、`oracle.go`、`gateway.go`、各テスト、`go.mod`、`README.md`、`docs/sandnix-integration.md`。
+- 変更内容: sandnix側ではコンテナ分離、CPU/メモリ制限、外部接続遮断、MCPサーバのビルド・起動設定、許可ポリシーファイル、TLS証明書と接続用トークンの受け渡し、短命トークン注入を定義する。MCPサーバ側ではHTTPSゲートウェイ、allowlist、監査ログ、にちか用Oracle Cloudアクセスを実装する。破壊的操作の承認はVibe Workの手動承認で行い、sandnix側は既定で拒否する。
+- 証明するテスト: REDはスモーク検査で制限や分離、MCP接続契約の欠落を検出する状態。GREENはMCPサーバに認証付きHTTPSで接続でき、ワークロードからは接続できず、にちか用だけが利用でき、通常運用用へのアクセスが拒否され、CPU/メモリ制限、外部接続遮断、トークン非混入を確認できる状態。
 
 ### タスク7: GPU offload
 
@@ -131,4 +133,4 @@
 - 狙い: 設計書の研究・検証項目を全件確認する。
 - 対象ファイル: `docs/verification.md`、`docs/access-policy.md`、`docs/mcp-integration.md`、`tests/smoke.sh`、`tests/mcp-contract.sh`、`tests/reproduce.sh`。
 - 変更内容: RHEL系とDebian系で、Linuxカーネルを共通基盤にしたsandnixのLinux OSとしての起動、イメージサイズ、アイドルメモリ、起動時間、ARM64でのJVMとAI CLI、Nixによる再建再現性と管理のしやすさ、差分適用、Oracle Cloudリソースの二区分、sandnixとMCPサーバの接続契約、MCP境界、監査ログの結果を記録する。
-- 証明するテスト: REDは未実施項目が残る状態。GREENは全項目が成功し、測定値と証跡が `docs/verification.md` に記録されている状態。`tests/mcp-contract.sh`も成功し、固定コミットのMCPサーバで`ping`、allowlist、承認ゲート、トークン非混入を確認できる状態。
+- 証明するテスト: REDは未実施項目が残る状態。GREENは全項目が成功し、測定値と証跡が `docs/verification.md` に記録されている状態。`tests/mcp-contract.sh`も成功し、固定コミットのMCPサーバで`ping`、TLSと認証、allowlist、ワークロードからのMCP遮断、秘密情報の非混入を確認できる状態。
