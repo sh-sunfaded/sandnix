@@ -16,7 +16,7 @@
 | Nix | 2.35.4 | 2.36.1 | 2.36.1 |
 
 - nixpkgs: `nixos-26.05`（`flake.lock`で固定）
-- MCPサーバ: `modules/mcp.nix`の`rev`のコミット、Go 1.25系、SDK v1.9.1
+- MCPサーバ: `modules/mcp.nix`の`rev`のコミット`7053c50b90edfdba332f395fd8e241e91018802c3ad69f70b5b6818228564eeb`、Go 1.25系、SDK v1.9.1
 
 ## 実行方法
 
@@ -35,7 +35,7 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 
 ## 結果
 
-`workload_exec`を加えた版（[sandnix#9](https://github.com/sh-sunfaded/sandnix/pull/9)、コミット`19502eb`、MCPサーバ`12eb4c2`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51811830871)）。その後の`main`（`733abc0`）のCIも成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51813226881)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
+`workload_exec`を加えた版（[sandnix#9](https://github.com/sh-sunfaded/sandnix/pull/9)、コミット`19502eb`、MCPサーバ`12eb4c2`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51811830871)）。その後の`main`（`733abc05`）のCIも、両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51813226881)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
 
 | 検査 | 項目数 | 開発環境（x86_64） | CI（x86_64） | CI（ARM64） |
 | --- | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 - MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
 - CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
 
-その後に加えた公開コマンド（`publish-debian`、`publish-rhel`、MCPサーバ`7053c50`）は、開発環境（x86_64）だけで検査した。`tests/mcp-contract.sh`は各系統68項目となり、ほかの検査を含めて全項目が成功した。CIとARM64では未確認。
+その後に公開コマンド（`publish-debian`、`publish-rhel`）を加えた版（[sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)、コミット`5048f91`、MCPサーバ`7053c50`）では、`tests/mcp-contract.sh`が各系統68項目となった。開発環境とCIの両アーキテクチャで全項目（CIは各185項目）が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51815992173)）。Tailscaleはスタブで代用した。
 
 検査した内容は次のとおり。
 
