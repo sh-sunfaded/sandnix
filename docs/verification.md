@@ -35,20 +35,19 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 
 ## 結果
 
-Vibe Workコネクタへの対応（MCPサーバ`da2d78f`）は、開発環境（x86_64）で全項目が成功した。**この変更のCIはまだ実行していない。** そのため、ARM64、cgroup v2、非rootユーザーでは未確認である。
+Vibe Workコネクタへの対応（[sandnix#7](https://github.com/sh-sunfaded/sandnix/pull/7)、コミット`1dc7334`、MCPサーバ`da2d78f`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51805890524)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
 
-| 検査 | 項目数 | 開発環境（x86_64） |
-| --- | --- | --- |
-| `tests/smoke.sh`（両系統） | 42 | 成功 |
-| `tests/mcp-contract.sh`（Debian系） | 48 | 成功 |
-| `tests/mcp-contract.sh`（RHEL系） | 48 | 成功 |
-| `tests/reproduce.sh`（両系統） | 7 | 成功 |
-| `tests/lint.sh` | 4 | 成功 |
-| MCPサーバの`go vet ./...`と`go test -race ./...`（Go 1.25.0） | | 成功 |
+| 検査 | 項目数 | 開発環境（x86_64） | CI（x86_64） | CI（ARM64） |
+| --- | --- | --- | --- | --- |
+| `tests/smoke.sh`（両系統） | 42 | 成功 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（Debian系） | 48 | 成功 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（RHEL系） | 48 | 成功 | 成功 | 成功 |
+| `tests/reproduce.sh`（両系統） | 7 | 成功 | 成功 | 成功 |
+| ジョブ全体の時間 | | | 1分42秒 | 1分20秒 |
 
-固定コミットは未pushのため、ソースはローカルのコミットから同じハッシュでNixストアに追加して検査した。GitHubからの取得は確認していない。
-
-変更前の構成は、CIのx86_64とARM64の両方で全項目が成功していた（[sandnix#6](https://github.com/sh-sunfaded/sandnix/pull/6)）。
+- `tests/lint.sh`の4項目は、開発環境とCIのx86_64で成功した。
+- MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
+- CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
 
 検査した内容は次のとおり。
 
