@@ -46,6 +46,7 @@ in
             "ping"
             "oci_list_instances"
             "oci_stop_instance"
+            "workload_exec"
           ]
         );
         default = [
@@ -55,8 +56,16 @@ in
         description = ''
           Tools the MCP server may run; everything else is denied. Before listing
           oci_stop_instance, keep it on manual approval in Vibe Work: sandnix
-          cannot tell whether a human approved a call.
+          cannot tell whether a human approved a call. workload_exec runs any
+          command in the workload, within its isolation and limits.
         '';
+      };
+
+      mcp.execTimeoutSeconds = mkOption {
+        # The gateway answers within 120 seconds.
+        type = types.ints.between 1 90;
+        default = 60;
+        description = "How long one workload_exec command may run.";
       };
 
       oracle = {

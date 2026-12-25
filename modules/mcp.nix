@@ -8,14 +8,16 @@
 }:
 let
   inherit (config) build;
+  cfg = config.sandnix;
+  execAllowed = lib.elem "workload_exec" cfg.mcp.allowedTools;
 
-  rev = "da2d78f6099d0c79c459c785bb1aa1a5c40ba0f4d8c7bf91b849c98eed75c7d6";
+  rev = "12eb4c2017cd3ddc8cb7d0adad77cb23e9404e35830b39dfd4f6962196031cdd";
 
   src = pkgs.fetchFromGitHub {
     owner = "sh-sunfaded";
     repo = "sandnix-mcp-server";
     inherit rev;
-    hash = "sha256-jKiMQIKutCrGUJyO0j/8CCXOCtY8X1l5Lm73udCqGf4=";
+    hash = "sha256-VSRXMxZ93JqCXe/Jb9jaZUnJrKuoRXY7Z+Ygmi55QaI=";
   };
 
   image = "${build.brokerImage.imageName}:${build.brokerImage.imageTag}";
@@ -30,7 +32,19 @@ let
       --label="sandnix.session=$SANDNIX_SESSION" \
       ${lib.escapeShellArgs build.brokerArgs} \
       "''${token[@]}" \
+      ${lib.optionalString execAllowed ''--volume="$SANDNIX_SESSION/exec:/run/workload:ro" --env=SANDNIX_WORKLOAD_SOCKET=/run/workload/exec.sock''} \
       ${image}
+  '';
+
+  # Runs one command in the workload: reads it from stdin until EOF, then writes
+  # the output, a newline and the exit code. The command never becomes part of
+  # a command line on the host.
+  workloadExec = pkgs.writeShellScript "sandnix-workload-exec" ''
+    status=0
+    "$SANDNIX_DOCKER" exec --interactive "$(cat "$SANDNIX_SESSION/workload.cid")" \
+      timeout --kill-after=5 ${toString cfg.mcp.execTimeoutSeconds} \
+      bash -c 'exec bash -c "$(cat)"' 2>&1 || status=$?
+    printf '\n%s' "$status"
   '';
 
   # Terminates TLS and checks the client's token. Never gets the Oracle Cloud token.
@@ -53,7 +67,7 @@ in
 
     mcpServer = (pkgs.buildGoModule.override { go = pkgs.go_1_25; }) {
       pname = "sandnix-mcp-server";
-      version = "0.4.0-${lib.substring 0 12 rev}";
+      version = "0.5.0-${lib.substring 0 12 rev}";
       inherit src;
       vendorHash = "sha256-c/GwMk0biLP+wvLZIEvJvolhJ0DN33mAySPwAd5p73I=";
       env.CGO_ENABLED = 0;
@@ -143,12 +157,20 @@ in
           install -d -m 0777 "$SANDNIX_SESSION/gateway"
           socket=$SANDNIX_SESSION/gateway/gateway.sock
 
+          ${lib.optionalString execAllowed ''
+            install -d -m 0755 "$SANDNIX_SESSION/exec"
+            # -t: how long a command may run after the broker has sent it.
+            socat -d0 -t 120 "UNIX-LISTEN:$SANDNIX_SESSION/exec/exec.sock,fork,max-children=8,mode=0666" \
+              EXEC:${workloadExec} &
+            pids+=($!)
+          ''}
           # Connects their stdin and stdout.
           # -d0: the log holds JSON lines, not socat's warnings.
           socat -d0 -t 10 EXEC:${broker} EXEC:${gateway} 2>>"$audit_log" &
-          pids+=($!)
+          mcp_pid=$!
+          pids+=("$mcp_pid")
           for _ in $(seq 100); do
-            if [ -S "$socket" ] || ! kill -0 "''${pids[0]}" 2>/dev/null; then break; fi
+            if [ -S "$socket" ] || ! kill -0 "$mcp_pid" 2>/dev/null; then break; fi
             sleep 0.1
           done
           [ -S "$socket" ] || { echo "sandnix: the MCP gateway did not start, see $audit_log" >&2; exit 1; }
@@ -156,17 +178,20 @@ in
           # Loopback only. Whatever makes this reachable for Vibe Work is outside
           # sandnix, and sees only TLS.
           socat -d0 -t 10 "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork,max-children=32" "UNIX-CONNECT:$socket" &
-          pids+=($!)
+          relay_pid=$!
+          pids+=("$relay_pid")
           sleep 0.3
-          kill -0 "''${pids[1]}" 2>/dev/null || { echo "sandnix: cannot listen on 127.0.0.1:$port" >&2; exit 1; }
+          kill -0 "$relay_pid" 2>/dev/null || { echo "sandnix: cannot listen on 127.0.0.1:$port" >&2; exit 1; }
           echo "sandnix: MCP gateway at https://127.0.0.1:$port/mcp" >&2
         fi
 
         # Nothing of the session is mounted here: the workload has no MCP access.
+        # Commands reach it only from outside, through the container runtime.
         tty=()
         if [ -t 0 ] && [ -t 1 ]; then tty=(--tty); fi
         "$SANDNIX_DOCKER" run --rm --interactive "''${tty[@]}" --pull=never \
           --label="sandnix.session=$SANDNIX_SESSION" \
+          --cidfile="$SANDNIX_SESSION/workload.cid" \
           ${lib.escapeShellArgs build.workloadArgs} \
           "$workload" "$@" <&0 &
         # wait, unlike a foreground command, lets a signal run the cleanup.

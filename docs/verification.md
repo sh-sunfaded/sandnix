@@ -49,6 +49,8 @@ Vibe Workコネクタへの対応（[sandnix#7](https://github.com/sh-sunfaded/s
 - MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
 - CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
 
+その後に加えた`workload_exec`（ワークロードでのコマンド実行、MCPサーバ`12eb4c2`）は、**開発環境（x86_64）だけで検査した。CIとARM64では未確認。** `tests/smoke.sh` 42、`tests/mcp-contract.sh` 63（各系統）、`tests/reproduce.sh` 7、`tests/lint.sh` 4の全項目が成功した。Tailscale Funnelでの公開は試していない。
+
 検査した内容は次のとおり。
 
 | 項目 | Debian系（Debian 13） | RHEL系（AlmaLinux 10） |

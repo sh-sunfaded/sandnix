@@ -42,9 +42,21 @@
         else
           throw "sandnix: invalid declaration:\n- ${lib.concatStringsSep "\n- " failed}";
 
+      # Vibe Work uses the container through workload_exec.
+      mcp.allowedTools = [
+        "ping"
+        "oci_list_instances"
+        "workload_exec"
+      ];
       declarations = {
-        debian.base = "debian";
-        rhel.base = "rhel";
+        debian = {
+          base = "debian";
+          inherit mcp;
+        };
+        rhel = {
+          base = "rhel";
+          inherit mcp;
+        };
       };
     in
     {
@@ -80,6 +92,7 @@
             unknownTool.mcp.allowedTools = [ "shell_exec" ];
             tooMuchMemory.resources.memoryMiB = 65536;
             zeroCpus.resources.cpus = 0;
+            endlessExec.mcp.execTimeoutSeconds = 3600;
             removedApproval.mcp.approvalTimeoutSeconds = 300;
             openNetwork.network = "bridge";
             sharedCompartment.oracle = {
