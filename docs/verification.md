@@ -35,21 +35,19 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 
 ## 結果
 
-Vibe Workコネクタへの対応（[sandnix#7](https://github.com/sh-sunfaded/sandnix/pull/7)、コミット`1dc7334`、MCPサーバ`da2d78f`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51805890524)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
+`workload_exec`を加えた版（[sandnix#9](https://github.com/sh-sunfaded/sandnix/pull/9)、コミット`19502eb`、MCPサーバ`12eb4c2`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51811830871)）。その後の`main`（`733abc0`）のCIも成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51813226881)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
 
 | 検査 | 項目数 | 開発環境（x86_64） | CI（x86_64） | CI（ARM64） |
 | --- | --- | --- | --- | --- |
 | `tests/smoke.sh`（両系統） | 42 | 成功 | 成功 | 成功 |
-| `tests/mcp-contract.sh`（Debian系） | 48 | 成功 | 成功 | 成功 |
-| `tests/mcp-contract.sh`（RHEL系） | 48 | 成功 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（Debian系） | 63 | 成功 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（RHEL系） | 63 | 成功 | 成功 | 成功 |
 | `tests/reproduce.sh`（両系統） | 7 | 成功 | 成功 | 成功 |
-| ジョブ全体の時間 | | | 1分42秒 | 1分20秒 |
+| ジョブ全体の時間 | | | 2分16秒 | 1分59秒 |
 
 - `tests/lint.sh`の4項目は、開発環境とCIのx86_64で成功した。
 - MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
 - CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
-
-その後に加えた`workload_exec`（ワークロードでのコマンド実行、MCPサーバ`12eb4c2`）は、**開発環境（x86_64）だけで検査した。CIとARM64では未確認。** `tests/smoke.sh` 42、`tests/mcp-contract.sh` 63（各系統）、`tests/reproduce.sh` 7、`tests/lint.sh` 4の全項目が成功した。Tailscale Funnelでの公開は試していない。
 
 検査した内容は次のとおり。
 
@@ -67,6 +65,8 @@ Vibe Workコネクタへの対応（[sandnix#7](https://github.com/sh-sunfaded/s
 | allowlist外と未知のツールの拒否 | 成功 | 成功 |
 | 通常運用側コンパートメントの拒否（モック） | 成功 | 成功 |
 | `oci_stop_instance`は既定で拒否。宣言した場合だけ実行（モック） | 成功 | 成功 |
+| `workload_exec`がワークロードの中で動き、隔離と上限を保つ | 成功 | 成功 |
+| `workload_exec`の時間制限、出力の上限、既定での拒否、監査ログ | 成功 | 成功 |
 | ツールの種別（読み取り専用、破壊的）の通知 | 成功 | 成功 |
 | ワークロードにMCPのコマンド、ソケット、マウント、経路がない | 成功 | 成功 |
 | brokerとgatewayの隔離と、互いの秘密を持たないこと | 成功 | 成功 |
@@ -76,7 +76,7 @@ Vibe Workコネクタへの対応（[sandnix#7](https://github.com/sh-sunfaded/s
 | 同じ宣言からの再ビルドがビット単位で一致 | 成功 | 成功 |
 | メモリ上限の変更が、その値だけに反映される | 成功 | 成功 |
 
-- 不正な宣言9種はすべて評価時に拒否された。
+- 不正な宣言10種はすべて評価時に拒否された。
 - ゲートウェイの秘密とソケットをワークロードにマウントする、ゲートウェイを全インターフェースで待ち受ける、の2種の改変を加えると、検査は失敗した。
 - brokerが止まるとゲートウェイも止まることは、MCPサーバの単体テストで確認した。
 
@@ -102,8 +102,8 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 
 ## 未検証
 
-- **Vibe Workへの実際の登録。** 認証方式の自動判定、関数の種別の表示、手動承認の動作を含む。公式の手順には、認証済みの単純なGETが200を返すという確認方法があるが、このゲートウェイはGETに405を返す。
-- **Vibe WorkからのHTTPS到達性。** 検査は同じホストから、使い捨ての自己署名証明書で行った。公的な認証局の証明書と、外部からの経路は確認していない。
+- **Vibe Workへの実際の登録。** 外部公開を行わないため、現時点では接続できない。認証方式の自動判定、関数の種別の表示、手動承認の動作を含む。公式の手順には、認証済みの単純なGETが200を返すという確認方法があるが、このゲートウェイはGETに405を返す。
+- **実際のMCPクライアントからの接続。** 検査は同じホストから、`curl`と使い捨ての自己署名証明書で行った。公的な認証局の証明書は確認していない。
 - ゲートウェイを長時間動かしたときの動作と、多数の同時接続。
 - **Oracle CloudのARM64インスタンス。** 6GBメモリでの動作と性能。CIのARM64ランナーは別のクラウドの仮想マシンで、この条件を再現しない。
 - RHEL本体とUBI。AlmaLinuxで代用した。
@@ -113,7 +113,6 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 ## 未実装
 
 - 実際のOracle Cloudアクセスと、リソース区分の実体（コンパートメント名は仮の値）
-- Vibe Workから`127.0.0.1`のゲートウェイまでの経路
 - 承認の記録。承認はVibe Workで行われ、監査ログには実行だけが残る。
 - 接続用トークンの期限と、無停止での交換。接続元の利用者も区別しない。
 - 短命トークンの発行と更新。supervisorは渡されたファイルを検査して注入するだけである。
@@ -124,6 +123,7 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 
 ## 既知の制約
 
+- ゲートウェイは`127.0.0.1`だけで待ち受け、外部公開は行わない。これは未実装ではなく方針であり、クラウド上のVibe Workからは接続できない。
 - 指定のGo 1.25系はサポートが終了している。nixpkgsでは`nixos-26.05`が1.25系を含む最後のリリースのため、これに固定した。イメージのビルドには修正版の1.25.14を使う。`go.mod`は指定どおり`go 1.25.0`である。
 - supervisorはDockerを操作できるユーザーで動く。その権限はホストのrootに相当する。
 - uid 65532は`/etc/passwd`に登録されていないため、`whoami`は失敗する。
