@@ -140,6 +140,39 @@ check "without them, the broker has no command socket" "$(ls -d "$XDG_RUNTIME_DI
 stop_session
 supervisor=$default_supervisor
 
+echo "# publication, with a stand-in for Tailscale"
+publish=$(build "publish-$base")/bin/sandnix-publish
+cat >"$tmp/tailscale" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$tmp/tailscale.log"
+case \$1 in
+  status) echo '{"Self": {"DNSName": "sandnix.test."}}' ;;
+  cert) cp "$tmp/tls.crt" "\$3"; cp "$tmp/tls.key" "\$5" ;;
+  funnel) echo "\$\$" >"$tmp/funnel.pid"; exec sleep 300 ;;
+esac
+EOF
+chmod +x "$tmp/tailscale"
+export SANDNIX_TAILSCALE=$tmp/tailscale SANDNIX_SECRETS=$tmp/secrets SANDNIX_GATEWAY_PORT=$port
+start_session "$publish"
+for _ in $(seq 100); do
+  grep -q 'Bearer token' "$tmp/session.log" && break
+  sleep 0.1
+done
+wait_containers 3
+given_token=$gateway_token
+gateway_token=$(cat "$tmp/secrets/gateway-token")
+check "the token is made, for its owner only" "$(stat -c '%a %s' "$tmp/secrets/gateway-token")" '^600 65$'
+check "commands run through the published gateway" "$(run 'echo published')" '^0 false published$'
+check "only the gateway's port is published, as TCP" "$(grep '^funnel' "$tmp/tailscale.log")" "^funnel --yes --tcp=443 tcp://localhost:$port$"
+check "the address is shown, the token is not" \
+  "$(grep -c 'https://sandnix.test/mcp' "$tmp/session.log") $(grep -c "$gateway_token" "$tmp/session.log" "$tmp/session.out" "$SANDNIX_AUDIT_LOG" | cut -d: -f2 | tr -d '\n')" '^1 000$'
+funnel_state() { kill -0 "$(cat "$tmp/funnel.pid")" 2>/dev/null && echo on || echo off; }
+before=$(funnel_state)
+stop_session
+check "stopping it ends the publication" "$before $(funnel_state) $(own_containers | wc -l)" '^on off 0$'
+gateway_token=$given_token
+unset SANDNIX_TAILSCALE SANDNIX_SECRETS SANDNIX_GATEWAY_PORT
+
 echo "# token handling"
 start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
 check "no token, no Oracle access" "$(call oci_list_instances '{"compartment":"nichika"}')" '^true .*no Oracle Cloud token'
