@@ -1,6 +1,6 @@
 # sandnix 実装計画
 
-設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。本体のLinuxはRHEL系を基盤とする。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側は隔離コンテナと、にちかから分離したMCPサーバ経由でのみ利用する。
+設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。本体のLinuxはLinuxカーネルを共通基盤とし、RHEL系とDebian系を対象とする。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側は隔離コンテナと、にちかから分離したMCPサーバ経由でのみ利用する。
 
 `sandnix`リポジトリはOS・イメージ・隔離と、MCPサーバのビルド・起動設定を担当し、`sandnix-mcp-server`リポジトリはGoのMCPサーバ本体を担当する。sandnixは固定コミットのMCPサーバソースからGoでビルドし、イメージに組み込む。両者の接続契約はstdio、許可ポリシーファイル、短命トークン注入で定義する。
 
@@ -11,14 +11,14 @@
 各ステージは「目的、成果物、完了条件、依存」をそろえる。ステージ0〜2はsandnix側の土台、ステージ3はsandnixとMCPサーバの統合、ステージ4は全件検証です。前のステージの完了を前提にしつつ、各タスクは独立してコミットでき、テストが通る状態を保ちます。
 
 - ステージ0: 設計確定
-  - 目的: RHEL系を基盤にしたsandnixの範囲と、2リポジトリの責務を確定する。
+  - 目的: Linuxカーネルを共通基盤にし、RHEL系とDebian系を対象にしたsandnixの範囲と、2リポジトリの責務を確定する。
   - 成果物: 設計書、Oracle Cloudリソースの区分、MCP権限方針、リポジトリ境界とMCP接続契約、未決事項の整理
-  - 完了条件: 本体LinuxがRHEL系を基盤とすること、Nixの役割、配布形、リソース区分、利用制約、sandnixとsandnix-mcp-serverの責務が確定している
+  - 完了条件: 本体LinuxがLinuxカーネルを共通基盤とし、RHEL系とDebian系を対象とすること、Nixの役割、配布形、リソース区分、利用制約、sandnixとsandnix-mcp-serverの責務が確定している
   - 依存: なし
-- ステージ1: RHEL系Linux OSとイメージの骨格
-  - 目的: RHEL系を基盤にした最小のsandnixイメージを動かす。
-  - 成果物: flakeとRHEL系を基盤にした最小Linuxコンテナイメージ
-  - 完了条件: RHEL系を基盤にしたsandnixとしてイメージをビルド・起動できる
+- ステージ1: Linuxカーネルを共通基盤にしたOSとイメージの骨格
+  - 目的: Linuxカーネルを共通基盤にした最小のsandnixイメージを動かす。
+  - 成果物: flakeとLinuxカーネルを共通基盤にした最小Linuxコンテナイメージ（RHEL系・Debian系）
+  - 完了条件: RHEL系とDebian系の両方で、Linuxカーネルを共通基盤にしたsandnixとしてイメージをビルド・起動できる
   - 依存: ステージ0
 - ステージ2: AI向け管理宣言
   - 目的: AIが宣言を編集してイメージを再建・検査できるようにする。
@@ -34,7 +34,7 @@
 - ステージ4: 最終検証
   - 目的: 設計書の研究・検証項目を全件確認する。
   - 成果物: 検証記録
-  - 完了条件: RHEL系を基盤にしたLinux OSとしての起動、Nixによる安定性と管理性、Oracle Cloudの二区分とMCP境界を含む設計書の研究・検証項目を全件記録できる
+  - 完了条件: RHEL系とDebian系で、Linuxカーネルを共通基盤にしたLinux OSとしての起動、Nixによる安定性と管理性、Oracle Cloudの二区分とMCP境界を含む設計書の研究・検証項目を全件記録できる
   - 依存: ステージ3
 
 ## ファイル構造マップ
@@ -43,7 +43,7 @@
 
 - `flake.nix`: inputsとoutputs
 - `flake.lock`: 固定された依存関係
-- `modules/base.nix`: RHEL系を基盤にしたsandnixの最小Linuxユーザーランドとコンテナの基本設定
+- `modules/base.nix`: Linuxカーネルを共通基盤にしたsandnixの最小Linuxユーザーランドとコンテナの基本設定。RHEL系とDebian系を対象とする。
 - `modules/declaration.nix`: AIが編集するOS構成宣言のスキーマと検証
 - `modules/runtimes.nix`: オプトインの言語処理系
 - `modules/ai-cli.nix`: AI CLIと秘密情報の扱い
@@ -68,21 +68,21 @@
 - `README.md`: 使い方とsandnixとの関係
 - `docs/sandnix-integration.md`: stdio、許可ポリシー、トークン注入の接続契約
 
-## ステージ1: RHEL系Linux OSとイメージの骨格
+## ステージ1: Linuxカーネルを共通基盤にしたOSとイメージの骨格
 
 ### タスク1: flakeとLinuxコンテナイメージの骨格
 
 - 狙い: Nixの宣言からsandnixのLinux OSイメージをビルドする経路を確立する。
 - 対象ファイル: `flake.nix`、`image/container.nix`、`modules/base.nix`。
-- 変更内容: nixpkgsを固定し、aarch64-linuxとx86_64-linuxのoutputsを定義する。RHEL系を基盤にしたsandnixの最小Linux OSモジュールとコンテナイメージのビルドを置く。
+- 変更内容: nixpkgsを固定し、aarch64-linuxとx86_64-linuxのoutputsを定義する。Linuxカーネルを共通基盤にしたsandnixの最小Linux OSモジュールとコンテナイメージのビルドを置く。RHEL系とDebian系を対象とする。
 - 証明するテスト: REDはファイル不足でevalが失敗する状態。GREENは `nix flake show`、`nix eval`、sandnixのLinuxコンテナイメージのビルドが成功する状態。
 
-### タスク2: RHEL系を基盤にした最小Linux OS
+### タスク2: Linuxカーネルを共通基盤にした最小Linux OS
 
-- 狙い: AIエージェントが利用するRHEL系を基盤にした最小のLinux OSを定義する。
+- 狙い: AIエージェントが利用するLinuxカーネルを共通基盤にした最小のLinux OSを定義する。RHEL系とDebian系を対象とする。
 - 対象ファイル: `modules/base.nix`、`image/container.nix`。
-- 変更内容: RHEL系を基盤にし、デスクトップなしの最小ユーザーランド、不要なサービスの無効化、CLI実行用のエントリポイントを定義する。
-- 証明するテスト: REDはsandnixとして起動や基本命令の実行が失敗する状態。GREENはaarch64-linuxのコンテナでsandnixとして起動と基本命令を確認できる状態。
+- 変更内容: Linuxカーネルを共通基盤にし、RHEL系とDebian系のユーザーランドを対象に、デスクトップなしの最小構成、不要なサービスの無効化、CLI実行用のエントリポイントを定義する。
+- 証明するテスト: REDはsandnixとして起動や基本命令の実行が失敗する状態。GREENはRHEL系とDebian系のaarch64-linuxコンテナでsandnixとして起動と基本命令を確認できる状態。
 
 ## ステージ2: AI向け管理宣言
 
@@ -130,5 +130,5 @@
 
 - 狙い: 設計書の研究・検証項目を全件確認する。
 - 対象ファイル: `docs/verification.md`、`docs/access-policy.md`、`docs/mcp-integration.md`、`tests/smoke.sh`、`tests/mcp-contract.sh`、`tests/reproduce.sh`。
-- 変更内容: RHEL系を基盤にしたsandnixのLinux OSとしての起動、イメージサイズ、アイドルメモリ、起動時間、ARM64でのJVMとAI CLI、Nixによる再建再現性と管理のしやすさ、差分適用、Oracle Cloudリソースの二区分、sandnixとMCPサーバの接続契約、MCP境界、監査ログの結果を記録する。
+- 変更内容: RHEL系とDebian系で、Linuxカーネルを共通基盤にしたsandnixのLinux OSとしての起動、イメージサイズ、アイドルメモリ、起動時間、ARM64でのJVMとAI CLI、Nixによる再建再現性と管理のしやすさ、差分適用、Oracle Cloudリソースの二区分、sandnixとMCPサーバの接続契約、MCP境界、監査ログの結果を記録する。
 - 証明するテスト: REDは未実施項目が残る状態。GREENは全項目が成功し、測定値と証跡が `docs/verification.md` に記録されている状態。`tests/mcp-contract.sh`も成功し、固定コミットのMCPサーバで`ping`、allowlist、承認ゲート、トークン非混入を確認できる状態。
