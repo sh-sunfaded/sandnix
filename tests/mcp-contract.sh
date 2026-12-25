@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the contract with sandnix-mcp-server: TLS and authentication of the
-# gateway, allowlist, compartment separation, that the workload cannot reach
-# MCP, and that secrets stay where they belong.
+# gateway, allowlist, compartment separation, commands in the workload, that
+# the workload cannot reach MCP, and that secrets stay where they belong.
 source "$(dirname "$0")/lib.sh"
 export SANDNIX_AUDIT_LOG=$tmp/audit.log
 base=${bases[0]}
@@ -51,9 +51,9 @@ check "initialize succeeds" "$(rpc initialize \
   jq -r '.result | "\(.serverInfo.name) \(.capabilities | keys)"')" '^sandnix-mcp-gateway \["tools"\]$'
 
 echo "# tools"
-check "only allowed tools are listed, as read-only" \
+check "only allowed tools are listed, with their kind" \
   "$(rpc tools/list '{}' | jq -c '[.result.tools[] | [.name, .annotations.readOnlyHint]] | sort')" \
-  '^\[\["oci_list_instances",true\],\["ping",true\]\]$'
+  '^\[\["oci_list_instances",true\],\["ping",true\],\["workload_exec",false\]\]$'
 check "ping" "$(call ping '{}')" '^false .*pong'
 check "allowed tool returns mock data" "$(call oci_list_instances '{"compartment":"nichika"}')" '^false .*mock-instance-1'
 check "operations compartment is denied" "$(call oci_list_instances '{"compartment":"operations"}')" '^true .*compartment is not in the allowlist'
@@ -73,12 +73,30 @@ for container in $(own_containers); do
 done
 mounts() { jq -r '[.[0].Mounts[].Destination] | sort | join(" ")' "$tmp/inspect-$1.json"; }
 check "workload mounts nothing from the host" "$(mounts workload)" '^$'
-check "broker mounts only its own token" "$(mounts broker)" '^/run/secrets/oracle-token.json$'
+check "broker mounts only its token and the command socket" "$(mounts broker)" '^/run/secrets/oracle-token.json /run/workload$'
 check "gateway mounts only its secrets and socket" "$(mounts gateway)" '^/run/gateway /run/secrets$'
 for name in broker gateway; do
   check "$name is confined" "$(jq -r '.[0] | "\(.Config.User) \(.HostConfig | "\(.NetworkMode) \(.ReadonlyRootfs) \(.CapDrop) \(.SecurityOpt) \(.Memory) \(.PidsLimit)")"' \
     "$tmp/inspect-$name.json")" '^6553[13]:6553[13] none true \["ALL"\] \["no-new-privileges"\] 268435456 64$'
 done
+echo "# commands in the workload"
+# run COMMAND: prints "EXIT_CODE TRUNCATED OUTPUT".
+run() {
+  rpc tools/call "$(jq -nc --arg c "$1" '{name: "workload_exec", arguments: {command: $c}}')" |
+    jq -r '.result | if .isError then "error \(.content[0].text)" else .structuredContent | "\(.exitCode) \(.truncated) \(.output)" end'
+}
+# shellcheck disable=SC2016
+check "runs in the workload, as its user" "$(run '. /etc/os-release; echo "$ID $(id -u) $HOME"')" "^0 false (debian|almalinux) 65532 /home/nichika$"
+check "returns stderr and the exit code" "$(run 'echo oops >&2; exit 7')" '^7 false oops$'
+check "files stay between commands" "$(run 'echo kept >~/file')$(run 'cat ~/file')" '^0 false 0 false kept$'
+check "standard input is empty" "$(run 'cat; echo end')" '^0 false end$'
+check "quotes and newlines are kept" "$(run $'printf "%s|" "a \'b\' \\"c\\"" \'$HOME\'\necho \'`x`\'')" "^0 false a 'b' \"c\"\|\\\$HOME\|\`x\`$"
+check "long output is cut" "$(run 'head -c 200000 /dev/zero | tr "\0" a' | tr -d a)" '^0 true $'
+check "rootfs stays read-only" "$(run 'touch /etc/x')" '^1 false .*Read-only file system'
+check "has no network" "$(run '(exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null || echo blocked')" '^0 false blocked$'
+check "has no capabilities" "$(run 'grep -E "CapEff|NoNewPrivs" /proc/self/status | tr -d "\n\t"')" '^0 false CapEff:0+NoNewPrivs:1$'
+check "obeys the memory limit of the workload" \
+  "$(run 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null')" '^[0-9]+ false 4294967296$'
 for _ in $(seq 100); do
   grep -q '^search=done' "$tmp/session.out" && break
   sleep 0.1
@@ -97,15 +115,28 @@ default_supervisor=$supervisor
 supervisor=$(nix build --no-link --print-out-paths --impure --expr "
   ((builtins.getFlake \"$flake\").lib.mkSandnix {
     system = \"$system\";
-    declaration = { base = \"$base\"; mcp.allowedTools = [ \"oci_stop_instance\" ]; };
+    declaration = { base = \"$base\"; mcp = { allowedTools = [ \"oci_stop_instance\" \"workload_exec\" ]; execTimeoutSeconds = 2; }; };
   }).supervisor" 2>/dev/null)/bin/sandnix-supervisor
 start_session "$supervisor" "${gateway_args[@]}" --token-file "$tmp/token.json" -- sleep 300
 check "it is marked destructive for the client" \
-  "$(rpc tools/list '{}' | jq -c '[.result.tools[] | [.name, .annotations.readOnlyHint, .annotations.destructiveHint]]')" \
-  '^\[\["oci_stop_instance",false,true\]\]$'
+  "$(rpc tools/list '{}' | jq -c '[.result.tools[] | [.name, .annotations.readOnlyHint, .annotations.destructiveHint]] | sort')" \
+  '^\[\["oci_stop_instance",false,true\],\["workload_exec",false,true\]\]$'
 check "operations compartment is denied" "$(call oci_stop_instance '{"compartment":"operations","name":"x"}')" '^true .*compartment is not in the allowlist'
 check "it runs in the nichika compartment" "$(call oci_stop_instance "$stop_arguments")" '^false .*"stopped":"mock-instance-1"'
+check "a command is stopped at the time limit" "$(run 'echo start; sleep 61')" '^124 false start$'
+check "a stopped command leaves no process" "$(run 'grep -lsz "^61$" /proc/[0-9]*/cmdline | wc -l')" '^0 false 0$'
 check "ping is denied when not listed" "$(call ping '{}')" '^true .*not in the allowlist'
+stop_session
+supervisor=$default_supervisor
+
+echo "# defaults"
+supervisor=$(nix build --no-link --print-out-paths --impure --expr "
+  ((builtins.getFlake \"$flake\").lib.mkSandnix {
+    system = \"$system\"; declaration.base = \"$base\";
+  }).supervisor" 2>/dev/null)/bin/sandnix-supervisor
+start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
+check "commands are denied unless declared" "$(run 'id')" '^error .*not in the allowlist'
+check "without them, the broker has no command socket" "$(ls -d "$XDG_RUNTIME_DIR"/sandnix.*/exec 2>&1)" 'No such file'
 stop_session
 supervisor=$default_supervisor
 
@@ -138,10 +169,12 @@ check "without gateway options, no MCP server runs" \
 echo "# audit log and secrets"
 check "audit log is JSON only" "$(jq -c . "$SANDNIX_AUDIT_LOG" 2>&1 >/dev/null)" '^$'
 check "denials are audited" \
-  "$(jq -r 'select(.decision == "deny").tool' "$SANDNIX_AUDIT_LOG" | tr '\n' ' ')" '^oci_stop_instance shell_exec ping $'
+  "$(jq -r 'select(.decision == "deny").tool' "$SANDNIX_AUDIT_LOG" | tr '\n' ' ')" '^oci_stop_instance shell_exec ping workload_exec $'
 check "destructive calls are audited with arguments" \
   "$(jq -r 'select(.msg == "destructive_call").arguments | "\(.compartment) \(.name)"' "$SANDNIX_AUDIT_LOG")" '^nichika mock-instance-1$'
-check "failed logins are audited" "$(jq -r 'select(.msg == "auth_failed").component' "$SANDNIX_AUDIT_LOG")" '^gateway$'
+check "commands are audited by digest" \
+  "$(jq -r 'select(.msg == "workload_exec").commandSha256' "$SANDNIX_AUDIT_LOG" | grep -c "^[0-9a-f]\{64\}$")" '^1[0-9]$'
+check "failed logins are audited" "$(jq -r 'select(.msg == "auth_failed").component' "$SANDNIX_AUDIT_LOG" | sort -u)" '^gateway$'
 absent() { # NAME FILE
   if [ ! -s "$2" ]; then
     fail "$1: nothing to search"
