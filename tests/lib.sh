@@ -5,7 +5,8 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Nix cannot open this repository through git: it uses SHA-256 object names.
 flake="path:$root"
-system=$(nix eval --raw --impure --expr builtins.currentSystem)
+# SYSTEM selects another platform, if this host can build and run it.
+system=${SYSTEM:-$(nix eval --raw --impure --expr builtins.currentSystem)}
 read -r -a bases <<<"${BASES:-debian rhel}"
 failures=0
 
@@ -42,7 +43,7 @@ finish() {
 }
 
 # Prints the store path of a flake package.
-build() { nix build --no-link --print-out-paths "$flake#$1"; }
+build() { nix build --no-link --print-out-paths "$flake#packages.$system.$1"; }
 
 # Adds the pinned MCP server source to the store, if a checkout is available.
 add_mcp_source() {

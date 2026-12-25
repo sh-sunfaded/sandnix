@@ -9,6 +9,7 @@ export SANDNIX_AUDIT_LOG=$tmp/audit.log
 # shellcheck disable=SC2016
 probe='
 . /etc/os-release; echo "os=$ID"
+echo "arch=$(uname -m)"
 echo "uid=$(id -u)"
 echo "rootfs=$(touch /probe 2>&1 || true)"
 echo "etc=$(touch /etc/probe 2>&1 || true)"
@@ -33,6 +34,7 @@ for base in "${bases[@]}"; do
 
   case $base in debian) id=debian ;; rhel) id=almalinux ;; esac
   check "userland is $id" "$(get os)" "^$id$"
+  check "architecture is ${system%-linux}" "$(get arch)" "^${system%-linux}$"
   check "runs as a non-root user" "$(get uid)" '^65532$'
   check "rootfs is read-only" "$(get rootfs)" 'Read-only file system'
   check "/etc is read-only" "$(get etc)" 'Read-only file system'
@@ -48,15 +50,20 @@ for base in "${bases[@]}"; do
   check "process limit is 512" "$(get pids)" '^512$'
   check "no container runtime socket" "$(get docker)" '^absent$'
 
-  # sleep keeps stdin open until the answer has arrived.
-  answer=$({
+  # Keeps stdin open until the answer has arrived.
+  answer=$tmp/answer-$base
+  : >"$answer"
+  {
     echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}'
     echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping","arguments":{}}}'
-    sleep 4
-  } | "$supervisor" -- sandnix-mcp)
+    for _ in $(seq 300); do
+      grep -q '"id":2' "$answer" && break
+      sleep 0.1
+    done
+  } | "$supervisor" -- sandnix-mcp >"$answer"
   check "ping answers over stdio" \
-    "$(jq -r 'select(.id == 2).result.structuredContent.pong' <<<"$answer")" '^pong$'
+    "$(jq -r 'select(.id == 2).result.structuredContent.pong' "$answer")" '^pong$'
 
   # SIGTERM must remove the containers, not leave them running unsupervised.
   "$supervisor" -- sleep 300 </dev/null &

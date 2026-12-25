@@ -1,10 +1,13 @@
 # Isolation and resource limits, as container runtime arguments.
-{ config, ... }:
+{ config, pkgs, ... }:
 let
   cfg = config.sandnix;
 
   # Applies to every container, including the broker.
-  hardening = [
+  common = [
+    # Without it the runtime warns on a mismatch, and the broker's warnings
+    # would end up in the audit log.
+    "--platform=linux/${pkgs.stdenv.hostPlatform.go.GOARCH}"
     "--read-only"
     "--cap-drop=ALL"
     "--security-opt=no-new-privileges"
@@ -29,7 +32,7 @@ in
     brokerUser = "65533:65533";
 
     workloadArgs =
-      hardening
+      common
       ++ limits cfg.resources
       ++ [
         "--init"
@@ -40,7 +43,7 @@ in
       ];
 
     brokerArgs =
-      hardening
+      common
       ++ limits {
         cpus = 1;
         memoryMiB = 256;
