@@ -2,7 +2,6 @@
 # Checks the contract with sandnix-mcp-server: allowlist, approval gate,
 # compartment separation, and that the token stays inside the broker.
 source "$(dirname "$0")/lib.sh"
-add_mcp_source
 export SANDNIX_AUDIT_LOG=$tmp/audit.log
 base=${bases[0]}
 supervisor=$(build "supervisor-$base")/bin/sandnix-supervisor

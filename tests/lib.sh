@@ -44,14 +44,3 @@ finish() {
 
 # Prints the store path of a flake package.
 build() { nix build --no-link --print-out-paths "$flake#packages.$system.$1"; }
-
-# Adds the pinned MCP server source to the store, if a checkout is available.
-add_mcp_source() {
-  local checkout=${MCP_SERVER_DIR:-$root/../sandnix-mcp-server} rev dir
-  rev=$(sed -n 's/^ *rev = "\(.*\)";$/\1/p' "$root/modules/mcp.nix")
-  git -C "$checkout" cat-file -e "$rev^{commit}" 2>/dev/null || return 0
-  dir=$tmp/sandnix-mcp-server-source
-  mkdir "$dir"
-  git -C "$checkout" archive "$rev" | tar x -C "$dir"
-  nix-store --add-fixed --recursive sha256 "$dir" >/dev/null
-}

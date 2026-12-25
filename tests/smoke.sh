@@ -2,7 +2,6 @@
 # Builds and starts each base, then checks isolation, limits and ping.
 # BASES="debian" limits the run to one base.
 source "$(dirname "$0")/lib.sh"
-add_mcp_source
 export SANDNIX_AUDIT_LOG=$tmp/audit.log
 
 # Runs inside the workload; prints KEY=VALUE lines.
