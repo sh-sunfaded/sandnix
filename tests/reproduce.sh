@@ -9,7 +9,7 @@ packages=(mcp-server image-broker "${bases[@]/#/image-}")
 for package in "${packages[@]}"; do
   build "$package" >/dev/null
   # --rebuild fails if the second build differs from the first.
-  if nix build --no-link --rebuild "$flake#$package" 2>"$tmp/rebuild.log"; then
+  if nix build --no-link --rebuild "$flake#packages.$system.$package" 2>"$tmp/rebuild.log"; then
     pass "$package is identical after a rebuild"
   else
     fail "$package differs: $(tail -n 3 "$tmp/rebuild.log")"

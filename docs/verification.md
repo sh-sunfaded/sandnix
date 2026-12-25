@@ -24,6 +24,8 @@ nix run path:.#supervisor-debian -- --token-file token.json
 
 ## 結果
 
+次の表の全項目が、x86_64の実機と、QEMUでエミュレーションしたARM64の両方で成功した。
+
 | 項目 | Debian系（Debian 13） | RHEL系（AlmaLinux 10） |
 | --- | --- | --- |
 | イメージのビルドと起動 | 成功 | 成功 |
@@ -41,6 +43,7 @@ nix run path:.#supervisor-debian -- --token-file token.json
 | 同じ宣言からの再ビルドがビット単位で一致 | 成功 | 成功 |
 | メモリ上限の変更が、その値だけに反映される | 成功 | 成功 |
 
+- ARM64のイメージ内で`uname -m`が`aarch64`を返すことを確認した。
 - `nix flake show`と`nix eval`は、`path:`付きで両アーキテクチャとも成功した。
 - 不正な宣言8種はすべて評価時に拒否された。
 - read-only rootfsを外す、ネットワークを開ける、トークンをワークロードにマウントする、の3種の改変を加えると、検査は失敗した。
@@ -51,11 +54,24 @@ nix run path:.#supervisor-debian -- --token-file token.json
 | イメージ（圧縮） | 47MB | 47MB | 3.7MB |
 | イメージ（Dockerの表示） | 236MB | 229MB | 26.9MB |
 
-supervisorの起動から終了まで（Debian系、`true`を実行、1回測定、イメージ読み込み済み）は0.41秒だった。
+表の値はx86_64のもの。supervisorの起動から終了まで（x86_64、Debian系、`true`を実行、1回測定、イメージ読み込み済み）は0.41秒だった。
+
+### ARM64の検証方法
+
+x86_64ホストにQEMU 8.2.2（`qemu-user-static`）を`binfmt_misc`の`F`フラグ付きで登録し、次のように実行した。
+
+```sh
+export NIX_CONFIG="extra-platforms = aarch64-linux"
+SYSTEM=aarch64-linux tests/smoke.sh
+SYSTEM=aarch64-linux tests/mcp-contract.sh   # BASES=rhel でも実行
+SYSTEM=aarch64-linux tests/reproduce.sh
+```
+
+確認できたのは、ARM64のバイナリとイメージが正しくビルドされ、動作することである。カーネルはx86_64のままなので、隔離と制限の結果はARM64カーネルでの動作を示さない。起動時間などの性能も測定していない。
 
 ## 未検証
 
-- **ARM64。** 評価とベースイメージの取得だけを確認した。ビルドと起動は未実施で、本番想定のOracle CloudはARM64のため優先度が高い。
+- **ARM64の実機。** Oracle CloudのARM64インスタンスでの、カーネルによる隔離と制限、性能、6GBメモリでの動作。ARM64ホストではエミュレーションなしで同じ検査スクリプトを実行できる。
 - RHEL本体とUBI。AlmaLinuxで代用した。
 - Podman、rootless Docker、cgroup v2、SELinuxが有効なホスト。
 - リソース上限に達したときの挙動。
