@@ -175,8 +175,7 @@ in
           done
           [ -S "$socket" ] || { echo "sandnix: the MCP gateway did not start, see $audit_log" >&2; exit 1; }
 
-          # Loopback only. modules/publish.nix makes it reachable for Vibe Work, and
-          # sees only TLS.
+          # Loopback only: the gateway is never published outside this host.
           socat -d0 -t 10 "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork,max-children=32" "UNIX-CONNECT:$socket" &
           relay_pid=$!
           pids+=("$relay_pid")

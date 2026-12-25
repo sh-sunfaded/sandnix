@@ -49,7 +49,11 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 - MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
 - CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
 
-その後に公開コマンド（`publish-debian`、`publish-rhel`）を加えた版（[sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)、コミット`5048f91`、MCPサーバ`7053c50`）では、`tests/mcp-contract.sh`が各系統68項目となった。開発環境とCIの両アーキテクチャで全項目（CIは各185項目）が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51815992173)）。Tailscaleはスタブで代用した。
+その後、MCPサーバを`7053c50`（v0.5.1、[sandnix-mcp-server#6](https://github.com/sh-sunfaded/sandnix-mcp-server/pull/6)）に更新した。同時に入った外部公開の仕組み（[sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)）は不採用とし、取り消した。取り消した後の構成は、開発環境（x86_64）で次を確認した（2026-12-25）。この構成のCIとARM64は未確認。
+
+- 上の表の全検査と`tests/lint.sh`が、同じ項目数で成功した。
+- MCPサーバ`7053c50`の`gofmt`、`go vet ./...`、`go test -race ./...`が成功した。
+- 起動したゲートウェイは、`Accept`なしの`initialize`と認証済みのGETに200を返し、トークンがないGETと誤ったトークンのGETには401を返した。`oci_stop_instance`は拒否した。
 
 検査した内容は次のとおり。
 
@@ -104,8 +108,8 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 
 ## 未検証
 
-- **Vibe Workへの実際の登録。** 認証方式の自動判定、関数の種別の表示、手動承認の動作を含む。公式の確認手順（`Accept`なしの`initialize`、認証済みのGET）に応答することは、MCPサーバの単体テストで確認した。
-- **Tailscale Funnelでの公開。** 公開コマンドはスタブで検査した。実際のTailscale、公的な認証局の証明書、外部からの接続は確認していない。
+- **Vibe Workへの実際の登録。** 到達経路が未決のため、現状は接続できない。認証方式の自動判定、関数の種別の表示、手動承認の動作を含む。公式の確認手順（`Accept`なしの`initialize`、認証済みのGET）に応答することは、MCPサーバの単体テストで確認した。
+- **実際のMCPクライアントからの接続。** 検査は同じホストから、`curl`と使い捨ての自己署名証明書で行った。公的な認証局の証明書は確認していない。
 - ゲートウェイを長時間動かしたときの動作と、多数の同時接続。
 - **Oracle CloudのARM64インスタンス。** 6GBメモリでの動作と性能。CIのARM64ランナーは別のクラウドの仮想マシンで、この条件を再現しない。
 - RHEL本体とUBI。AlmaLinuxで代用した。
@@ -125,6 +129,7 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 
 ## 既知の制約
 
+- ゲートウェイは`127.0.0.1`だけで待ち受けるため、クラウド上のVibe Workからは現状接続できない。到達経路は[未決事項](open-issues.md)である。
 - 指定のGo 1.25系はサポートが終了している。nixpkgsでは`nixos-26.05`が1.25系を含む最後のリリースのため、これに固定した。イメージのビルドには修正版の1.25.14を使う。`go.mod`は指定どおり`go 1.25.0`である。
 - supervisorはDockerを操作できるユーザーで動く。その権限はホストのrootに相当する。
 - uid 65532は`/etc/passwd`に登録されていないため、`whoami`は失敗する。

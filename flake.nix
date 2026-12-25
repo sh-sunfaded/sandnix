@@ -66,19 +66,11 @@
         system:
         let
           builds = lib.mapAttrs (_: declaration: mkSandnix { inherit system declaration; }) declarations;
-          publish =
-            supervisor:
-            import ./modules/publish.nix {
-              pkgs = nixpkgs.legacyPackages.${system};
-              inherit supervisor;
-            };
         in
         {
           default = builds.debian.supervisor;
           supervisor-debian = builds.debian.supervisor;
           supervisor-rhel = builds.rhel.supervisor;
-          publish-debian = publish builds.debian.supervisor;
-          publish-rhel = publish builds.rhel.supervisor;
           image-debian = builds.debian.workloadImage;
           image-rhel = builds.rhel.workloadImage;
           # These do not depend on the base.

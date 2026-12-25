@@ -7,11 +7,11 @@
 
 ## プロセス配置
 
-目的は、Vibe Workから隔離コンテナの環境を自由に使えるようにすることである。MCPサーバはVibe WorkのカスタムMCPコネクタからだけ使い、ワークロードコンテナからは使えない。
+目的は、Vibe Workから隔離コンテナの環境を自由に使えるようにすることである。ただし、ゲートウェイは`127.0.0.1`だけで待ち受けるため、クラウド上のVibe Workからは現状接続できない（「接続できる範囲」を参照）。MCPサーバは、ワークロードコンテナからは使えない。
 
 ```text
-Vibe Work
-  └─ HTTPS（Tailscale FunnelがTCPを転送するだけで、TLSは解かない）
+同じホストのMCPクライアント（Vibe Workからの到達経路は未決）
+  └─ HTTPS
        └─ supervisor: 127.0.0.1:8443でTCPを中継するだけで、TLSは解かない
             └─ gateway: TLSを終端し、Bearerトークンを検査する
                  └─ stdio
@@ -34,8 +34,6 @@ Vibe Work
 
 ## 起動
 
-Vibe Workから使う場合は、「公開とVibe Workへの登録」のコマンドで起動から公開まで行える。公開せずに起動する場合は次のとおり。
-
 ```sh
 secrets=~/.config/sandnix   # リポジトリの外
 (umask 077; mkdir -p "$secrets"; openssl rand -hex 32 > "$secrets/gateway-token")
@@ -51,7 +49,7 @@ nix run path:.#supervisor-debian -- \
 - **鍵とトークンをリポジトリのディレクトリに置かない。** `path:.`はディレクトリ全体を、同じホストの全ユーザーが読めるNixストアへコピーする。
 - 証明書、鍵、接続用トークンがそろわなければMCPサーバは起動しない。TLSや認証を無効にする設定はない。
 - これらのオプションをすべて省くと、ワークロードだけが動く。
-- 待ち受けは`127.0.0.1`だけである。外部からの接続は、「公開とVibe Workへの登録」の方法で中継する。ポートは`--gateway-port`で変更できる。
+- 待ち受けは`127.0.0.1`だけで、変更する設定はない。ポートは`--gateway-port`で変更できる。
 - MCPサーバはワークロードと同時に終了する。
 - 証明書とトークンは起動時に読む。交換するときは再起動する。Oracle Cloudの短命トークンが切れた後は、再起動するまでOracle Cloud系の操作を拒否する。
 - ゲートウェイやbrokerが途中で止まると、接続できなくなる。自動では再起動しない。
@@ -92,26 +90,12 @@ Oracle Cloudリソースは「にちか用」と「通常運用用」に分け�
 - Always allowの設定は利用者ごとである。承認画面にもAlways allowの選択肢があるので、選ばないこと。
 - 監査ログの`destructive_call`には、破壊的操作の引数を記録する。これは実行の記録で、承認の記録ではない。
 
-## 公開とVibe Workへの登録
+## 接続できる範囲
 
-ゲートウェイを[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel)（ベータ版）で公開し、Vibe Workから接続用トークンでつなぐ。TLSはゲートウェイまで通る。
-
-1. ホストにTailscaleを入れて`tailscale up`でログインし、管理画面でHTTPS証明書とFunnelを有効にする。root以外で使う場合は、先に`sudo tailscale set --operator=$USER`を実行する。
-2. 次のコマンドで、トークンと証明書の用意、sandnixの起動、公開をまとめて行う。Ctrl+Cで、公開とsandnixの両方が止まる。
-
-   ```sh
-   nix run path:.#publish-debian   # RHEL系はpublish-rhel
-   ```
-
-3. 表示された`https://<マシン名>.<tailnet名>.ts.net/mcp`を、Vibe Workの管理者画面でカスタムMCPコネクタの「Server URL」に登録する（[公式の手順](https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors)）。認証には、`~/.config/sandnix/gateway-token`の中身をBearerトークンとして使う。
-4. `ping`、`workload_exec`の順に試し、Functionsタブで関数ごとの許可を設定する。
-
-注意点は次のとおり。
-
-- **接続用トークンを持つ人は、誰でもワークロードでコマンドを実行できる。** 漏れた疑いがあれば公開を止め、`gateway-token`を削除してから起動し直し、Vibe Workにも新しいトークンを登録する。
-- `oci_stop_instance`を許可したまま公開しない。トークンを持つ相手には、Vibe Workの手動承認が効かない。
-- ホスト名は公開の証明書の記録（Certificate Transparency）に載るため、秘密にはならない。
-- 証明書は起動時に更新する。長く動かし続ける場合は、期限（90日）が切れる前に起動し直す。
+- ゲートウェイは`127.0.0.1`だけで待ち受けており、外部には公開していない。接続できるのは、同じホストで動くMCPクライアントだけである。
+- **このため、クラウド上のVibe Workからは現状接続できない。** [公式の手順](https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors)は、サーバにHTTPSで到達できることを求める。
+- 到達経路は[未決事項](open-issues.md)である。外部公開は採用していない。
+- 上のVibe Workでの設定は、接続できるようになった場合に適用する。
 
 ## 認証情報
 
