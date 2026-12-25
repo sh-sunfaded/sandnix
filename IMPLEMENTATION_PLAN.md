@@ -1,72 +1,91 @@
 # sandnix 実装計画
 
-設計書「sandnix 設計書」に準拠する。配布形は Linux コンテナイメージで、Nix の宣言を正本とし、AI が読み書き・検証できることを目標とする。制作はステージ0〜4に分け、各タスクは独立してコミットでき、テストが通る状態を保つ。
+設計書「sandnix 設計書」に準拠する。sandnixはAIエージェント（にちか）がOracle Cloudのにちか用リソースを利用するためのLinux OSであり、配布形はLinuxコンテナイメージ。NixはAIにとっての安定性、再現性、管理のしやすさを実現するための基盤技術として利用する。Oracle Cloudリソースは「にちか用」と「通常運用用」に分け、にちか側は隔離コンテナと、にちかから分離したMCPサーバ経由でのみ利用する。
+
+`sandnix`リポジトリはOS・イメージ・隔離と、MCPサーバのビルド・起動設定を担当し、`sandnix-mcp-server`リポジトリはGoのMCPサーバ本体を担当する。sandnixは固定コミットのMCPサーバソースからGoでビルドし、イメージに組み込む。両者の接続契約はstdio、許可ポリシーファイル、短命トークン注入で定義する。
+
+制作はステージ0〜4に分け、各タスクは独立してコミットでき、テストが通る状態を保つ。
 
 ## 制作ステージ
 
 - ステージ0: 設計確定
-  - 成果物: 設計書と未決事項の整理
-  - 完了条件: 宣言の正本、配布形、利用制約が確定している
-- ステージ1: 宣言とイメージの骨格
-  - 成果物: flakeと最小コンテナイメージ
-  - 完了条件: 宣言からイメージをビルド・起動できる
-- ステージ2: AI向け宣言
+  - 成果物: 設計書、Oracle Cloudリソースの区分、MCP権限方針、リポジトリ境界とMCP接続契約、未決事項の整理
+  - 完了条件: Linux OSとしての範囲、Nixの役割、配布形、リソース区分、利用制約、sandnixとsandnix-mcp-serverの責務が確定している
+- ステージ1: Linux OSとイメージの骨格
+  - 成果物: flakeと最小Linuxコンテナイメージ
+  - 完了条件: sandnixとしてイメージをビルド・起動できる
+- ステージ2: AI向け管理宣言
   - 成果物: 宣言スキーマ、再建・差分検証
-  - 完了条件: AIが編集した宣言からイメージを再建・検査できる
+  - 完了条件: AIが編集した宣言からOSイメージを再建・検査でき、Nixによる管理のしやすさを確認できる
 - ステージ3: 拡張
-  - 成果物: 言語処理系、AI CLI、分離・制限、GPU offload手順
-  - 完了条件: 各拡張がオプトインで動作し、秘密情報が漏れない
+  - 成果物: 言語処理系、AI CLI、隔離コンテナ、MCPサーバ、分離・制限、GPU offload手順
+  - 完了条件: 各拡張がオプトインで動作し、にちか用と通常運用用が分離され、秘密情報が漏れない
 - ステージ4: 最終検証
   - 成果物: 検証記録
-  - 完了条件: 設計書の研究・検証項目を全件記録できる
+  - 完了条件: Linux OSとしての起動、Nixによる安定性と管理性、Oracle Cloudの二区分とMCP境界を含む設計書の研究・検証項目を全件記録できる
 
 ## ファイル構造マップ
 
+### sandnix側
+
 - `flake.nix`: inputsとoutputs
 - `flake.lock`: 固定された依存関係
-- `modules/base.nix`: 最小ユーザーランドとコンテナの基本設定
-- `modules/declaration.nix`: AI が編集する宣言のスキーマと検証
+- `modules/base.nix`: sandnixの最小Linuxユーザーランドとコンテナの基本設定
+- `modules/declaration.nix`: AIが編集するOS構成宣言のスキーマと検証
 - `modules/runtimes.nix`: オプトインの言語処理系
 - `modules/ai-cli.nix`: AI CLIと秘密情報の扱い
 - `modules/security.nix`: 分離とリソース制限
-- `image/container.nix`: コンテナイメージのビルド
-- `tests/smoke.sh`: スモーク検査
-- `tests/reproduce.sh`: 再建と差分検証
-- `docs/declaration.md`: 宣言の書き方
+- `modules/mcp.nix`: 固定コミットのMCPサーバソースからGoでビルドし、イメージに組み込むための設定
+- `modules/oracle-access.nix`: にちか用Oracle Cloudアクセスの許可ポリシーと短命トークン注入
+- `image/container.nix`: Linuxコンテナイメージのビルド
+- `tests/smoke.sh`: 起動・分離の検査
+- `tests/mcp-contract.sh`: `ping`、allowlist、承認ゲート、トークン非混入の契約検査
+- `tests/reproduce.sh`: OSイメージの再建と差分検証
+- `docs/declaration.md`: OS構成宣言の書き方
+- `docs/access-policy.md`: にちか用と通常運用用の権限方針
+- `docs/mcp-integration.md`: sandnixとsandnix-mcp-serverの接続契約
 - `docs/gpu-offload.md`: Colab API連携の手順
 - `docs/verification.md`: 検証結果の記録
 
-## ステージ1: 宣言とイメージの骨格
+### sandnix-mcp-server側
 
-### タスク1: flakeとコンテナイメージの骨格
+- `go.mod`: Go 1.25.0と公式MCP Go SDK v1.9.1の固定
+- `main.go`: stdio MCPサーバのエントリポイント
+- `main_test.go`: 現時点の`ping`のテスト
+- `README.md`: 使い方とsandnixとの関係
+- `docs/sandnix-integration.md`: stdio、許可ポリシー、トークン注入の接続契約
 
-- 狙い: 宣言からコンテナイメージをビルドする経路を確立する。
+## ステージ1: Linux OSとイメージの骨格
+
+### タスク1: flakeとLinuxコンテナイメージの骨格
+
+- 狙い: Nixの宣言からsandnixのLinux OSイメージをビルドする経路を確立する。
 - 対象ファイル: `flake.nix`、`image/container.nix`、`modules/base.nix`。
-- 変更内容: nixpkgsを固定し、aarch64-linuxとx86_64-linuxのoutputsを定義する。最小ベースモジュールとコンテナイメージのビルドを置く。
-- 証明するテスト: REDはファイル不足でevalが失敗する状態。GREENは `nix flake show`、`nix eval`、コンテナイメージのビルドが成功する状態。
+- 変更内容: nixpkgsを固定し、aarch64-linuxとx86_64-linuxのoutputsを定義する。sandnixの最小Linux OSモジュールとコンテナイメージのビルドを置く。
+- 証明するテスト: REDはファイル不足でevalが失敗する状態。GREENは `nix flake show`、`nix eval`、sandnixのLinuxコンテナイメージのビルドが成功する状態。
 
-### タスク2: 最小ベースコンテナ
+### タスク2: 最小Linux OS
 
-- 狙い: デスクトップなしの軽量コンテナを定義する。
+- 狙い: AIエージェントが利用する最小のLinux OSを定義する。
 - 対象ファイル: `modules/base.nix`、`image/container.nix`。
-- 変更内容: 最小ユーザーランド、不要なサービスの無効化、CLI実行用のエントリポイントを定義する。
-- 証明するテスト: REDはコンテナ起動や基本命令の実行が失敗する状態。GREENはaarch64-linuxのコンテナで起動と基本命令を確認できる状態。
+- 変更内容: デスクトップなしの最小ユーザーランド、不要なサービスの無効化、CLI実行用のエントリポイントを定義する。
+- 証明するテスト: REDはsandnixとして起動や基本命令の実行が失敗する状態。GREENはaarch64-linuxのコンテナでsandnixとして起動と基本命令を確認できる状態。
 
-## ステージ2: AI向け宣言
+## ステージ2: AI向け管理宣言
 
-### タスク3: 宣言スキーマと検証
+### タスク3: OS構成宣言のスキーマと検証
 
-- 狙い: AIが編集できる宣言の形を固定する。
+- 狙い: AIが編集できるOS構成宣言の形を固定する。
 - 対象ファイル: `modules/declaration.nix`、`docs/declaration.md`。
-- 変更内容: 言語処理系、AI CLI、リソース制限、秘密情報への参照を宣言できる形と、検証エラーを定義する。
-- 証明するテスト: REDは不正な宣言が受理される状態。GREENは不正な宣言が拒否され、正しい宣言からイメージがビルドできる状態。
+- 変更内容: 言語処理系、AI CLI、リソース制限、MCPの許可操作、Oracle Cloudアクセス範囲を宣言できる形と、検証エラーを定義する。
+- 証明するテスト: REDは不正な宣言が受理される状態。GREENは不正な宣言が拒否され、正しい宣言からsandnixのOSイメージがビルドできる状態。
 
 ### タスク4: 再建と差分検証
 
-- 狙い: 宣言の再現性とAI生成差分の適用可能性を検証する。
+- 狙い: NixによるOSイメージの再現性とAI生成差分の適用可能性を検証する。
 - 対象ファイル: `tests/reproduce.sh`、`docs/verification.md`。
-- 変更内容: 宣言からの再建、パッケージ構成の比較、サンプル差分の適用と検査を定義する。
-- 証明するテスト: REDは再建や差分適用が失敗する状態。GREENは同じ宣言から同じパッケージ構成が再建され、有効な差分が検査を通る状態。
+- 変更内容: OSイメージからの再建、パッケージ構成の比較、サンプル差分の適用と検査を定義する。
+- 証明するテスト: REDはOSイメージの再建や差分適用が失敗する状態。GREENは同じ宣言から同じOS構成が再建され、有効な差分が検査を通る状態。
 
 ## ステージ3: 拡張
 
@@ -79,10 +98,11 @@
 
 ### タスク6: 分離とリソース制限
 
-- 狙い: 6GBで安全にワークロードを動かす。
-- 対象ファイル: `modules/security.nix`、`tests/smoke.sh`。
-- 変更内容: コンテナ分離、CPU/メモリ制限、外部接続遮断、ログ回転を定義する。
-- 証明するテスト: REDはスモーク検査で制限や分離の欠落を検出する状態。GREENはコンテナでCPU/メモリ制限と外部接続遮断を確認できる状態。
+- 狙い: にちか用と通常運用用を分け、6GBで安全にワークロードを動かす。
+- 対象ファイル: `modules/security.nix`、`modules/mcp.nix`、`modules/oracle-access.nix`、`tests/smoke.sh`、`tests/mcp-contract.sh`、`docs/access-policy.md`、`docs/mcp-integration.md`。
+- sandnix-mcp-server側の対象ファイル: `main.go`、`main_test.go`、`go.mod`、`README.md`、`docs/sandnix-integration.md`。
+- 変更内容: sandnix側ではコンテナ分離、CPU/メモリ制限、外部接続遮断、MCPサーバのビルド・起動設定、許可ポリシーファイル、短命トークン注入を定義する。MCPサーバ側ではallowlist、承認ゲート、監査ログ、にちか用Oracle Cloudアクセスを実装する。
+- 証明するテスト: REDはスモーク検査で制限や分離、MCP接続契約の欠落を検出する状態。GREENはsandnixイメージに組み込んだMCPサーバがstdioで接続し、にちか用だけが利用でき、通常運用用へのアクセスが拒否され、CPU/メモリ制限、外部接続遮断、トークン非混入を確認できる状態。
 
 ### タスク7: GPU offload
 
@@ -96,6 +116,6 @@
 ### タスク8: 最終検証
 
 - 狙い: 設計書の研究・検証項目を全件確認する。
-- 対象ファイル: `docs/verification.md`、`tests/smoke.sh`、`tests/reproduce.sh`。
-- 変更内容: イメージサイズ、アイドルメモリ、起動時間、ARM64でのJVMとAI CLI、再現性、差分適用、分離の結果を記録する。
-- 証明するテスト: REDは未実施項目が残る状態。GREENは全項目が成功し、測定値と証跡が `docs/verification.md` に記録されている状態。
+- 対象ファイル: `docs/verification.md`、`docs/access-policy.md`、`docs/mcp-integration.md`、`tests/smoke.sh`、`tests/mcp-contract.sh`、`tests/reproduce.sh`。
+- 変更内容: sandnixのLinux OSとしての起動、イメージサイズ、アイドルメモリ、起動時間、ARM64でのJVMとAI CLI、Nixによる再建再現性と管理のしやすさ、差分適用、Oracle Cloudリソースの二区分、sandnixとMCPサーバの接続契約、MCP境界、監査ログの結果を記録する。
+- 証明するテスト: REDは未実施項目が残る状態。GREENは全項目が成功し、測定値と証跡が `docs/verification.md` に記録されている状態。`tests/mcp-contract.sh`も成功し、固定コミットのMCPサーバで`ping`、allowlist、承認ゲート、トークン非混入を確認できる状態。
