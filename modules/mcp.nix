@@ -11,13 +11,13 @@ let
   cfg = config.sandnix;
   execAllowed = lib.elem "workload_exec" cfg.mcp.allowedTools;
 
-  rev = "12eb4c2017cd3ddc8cb7d0adad77cb23e9404e35830b39dfd4f6962196031cdd";
+  rev = "7053c50b90edfdba332f395fd8e241e91018802c3ad69f70b5b6818228564eeb";
 
   src = pkgs.fetchFromGitHub {
     owner = "sh-sunfaded";
     repo = "sandnix-mcp-server";
     inherit rev;
-    hash = "sha256-VSRXMxZ93JqCXe/Jb9jaZUnJrKuoRXY7Z+Ygmi55QaI=";
+    hash = "sha256-A4a5MuMv/bB2Dn+YZToFNxyQMsd1BfNEKYDQfZlPW9I=";
   };
 
   image = "${build.brokerImage.imageName}:${build.brokerImage.imageTag}";
@@ -67,7 +67,7 @@ in
 
     mcpServer = (pkgs.buildGoModule.override { go = pkgs.go_1_25; }) {
       pname = "sandnix-mcp-server";
-      version = "0.5.0-${lib.substring 0 12 rev}";
+      version = "0.5.1-${lib.substring 0 12 rev}";
       inherit src;
       vendorHash = "sha256-c/GwMk0biLP+wvLZIEvJvolhJ0DN33mAySPwAd5p73I=";
       env.CGO_ENABLED = 0;
@@ -175,7 +175,8 @@ in
           done
           [ -S "$socket" ] || { echo "sandnix: the MCP gateway did not start, see $audit_log" >&2; exit 1; }
 
-          # Loopback only: the gateway is never published outside this host.
+          # Loopback only. modules/publish.nix makes it reachable for Vibe Work, and
+          # sees only TLS.
           socat -d0 -t 10 "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork,max-children=32" "UNIX-CONNECT:$socket" &
           relay_pid=$!
           pids+=("$relay_pid")

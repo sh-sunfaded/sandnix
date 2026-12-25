@@ -16,8 +16,7 @@
 | Nix | 2.35.4 | 2.36.1 | 2.36.1 |
 
 - nixpkgs: `nixos-26.05`（`flake.lock`で固定）
-- 基準とするsandnixのコミット: `733abc05`
-- MCPサーバ: `modules/mcp.nix`の`rev`のコミット`12eb4c2017cd3ddc8cb7d0adad77cb23e9404e35830b39dfd4f6962196031cdd`、Go 1.25系、SDK v1.9.1
+- MCPサーバ: `modules/mcp.nix`の`rev`のコミット`7053c50b90edfdba332f395fd8e241e91018802c3ad69f70b5b6818228564eeb`、Go 1.25系、SDK v1.9.1
 
 ## 実行方法
 
@@ -36,7 +35,7 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 
 ## 結果
 
-`workload_exec`を加えた版（[sandnix#9](https://github.com/sh-sunfaded/sandnix/pull/9)、コミット`19502eb`、MCPサーバ`12eb4c2`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51811830871)）。基準とする`main`のコミット`733abc05`のCIも、両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51813226881)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
+`workload_exec`を加えた版（[sandnix#9](https://github.com/sh-sunfaded/sandnix/pull/9)、コミット`19502eb`、MCPサーバ`12eb4c2`）は、開発環境とCIの両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51811830871)）。その後の`main`（`733abc05`）のCIも、両アーキテクチャで全項目が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51813226881)）。CIのARM64ランナーは実機で、エミュレーションは使っていない。
 
 | 検査 | 項目数 | 開発環境（x86_64） | CI（x86_64） | CI（ARM64） |
 | --- | --- | --- | --- | --- |
@@ -50,7 +49,7 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 - MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
 - CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
 
-文書を`733abc05`とMCPサーバ`12eb4c2`に合わせて整合させた際（2026-12-25）にも、開発環境（x86_64）で上の全検査と、MCPサーバの`gofmt`、`go vet ./...`、`go test -race ./...`を実行し、すべて成功した。
+その後に公開コマンド（`publish-debian`、`publish-rhel`）を加えた版（[sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)、コミット`5048f91`、MCPサーバ`7053c50`）では、`tests/mcp-contract.sh`が各系統68項目となった。開発環境とCIの両アーキテクチャで全項目（CIは各185項目）が成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51815992173)）。Tailscaleはスタブで代用した。
 
 検査した内容は次のとおり。
 
@@ -105,8 +104,8 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 
 ## 未検証
 
-- **Vibe Workへの実際の登録。** 到達経路が未決のため、現状は接続できない。認証方式の自動判定、関数の種別の表示、手動承認の動作を含む。公式の手順には、認証済みの単純なGETが200を返すという確認方法があるが、このゲートウェイはGETに405を返す。
-- **実際のMCPクライアントからの接続。** 検査は同じホストから、`curl`と使い捨ての自己署名証明書で行った。公的な認証局の証明書は確認していない。
+- **Vibe Workへの実際の登録。** 認証方式の自動判定、関数の種別の表示、手動承認の動作を含む。公式の確認手順（`Accept`なしの`initialize`、認証済みのGET）に応答することは、MCPサーバの単体テストで確認した。
+- **Tailscale Funnelでの公開。** 公開コマンドはスタブで検査した。実際のTailscale、公的な認証局の証明書、外部からの接続は確認していない。
 - ゲートウェイを長時間動かしたときの動作と、多数の同時接続。
 - **Oracle CloudのARM64インスタンス。** 6GBメモリでの動作と性能。CIのARM64ランナーは別のクラウドの仮想マシンで、この条件を再現しない。
 - RHEL本体とUBI。AlmaLinuxで代用した。
@@ -126,7 +125,6 @@ SYSTEM=aarch64-linux tests/reproduce.sh
 
 ## 既知の制約
 
-- ゲートウェイは`127.0.0.1`だけで待ち受けるため、クラウド上のVibe Workからは現状接続できない。到達経路は[未決事項](open-issues.md)である。
 - 指定のGo 1.25系はサポートが終了している。nixpkgsでは`nixos-26.05`が1.25系を含む最後のリリースのため、これに固定した。イメージのビルドには修正版の1.25.14を使う。`go.mod`は指定どおり`go 1.25.0`である。
 - supervisorはDockerを操作できるユーザーで動く。その権限はホストのrootに相当する。
 - uid 65532は`/etc/passwd`に登録されていないため、`whoami`は失敗する。
