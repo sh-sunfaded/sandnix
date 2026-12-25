@@ -5,7 +5,7 @@
 ## 現在地
 
 - MCPの`workload_exec`でワークロードコンテナのコマンドを実行する機能は、`main`に入っている。
-- CIはx86_64とARM64で各175項目、lint、MCPサーバのテストがすべて成功した（MCPサーバ`12eb4c2`の版）。`7053c50`に更新した今の構成は、開発環境（x86_64）で同じ全検査が成功し、CIは未実行である。
+- 今の構成（MCPサーバ`7053c50`）のCIは、x86_64とARM64で各175項目とlintがすべて成功した。MCPサーバのテストも成功した。
 - **クラウド上のVibe Workからは現状接続できない。** ゲートウェイが`127.0.0.1`だけで待ち受けているためである。到達経路は未決である（下の5）。
 - [sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)の外部公開の仕組みは不採用とし、取り消した。外部公開は行っていない。
 - [sandnix-mcp-server#6](https://github.com/sh-sunfaded/sandnix-mcp-server/pull/6)は採用した。ゲートウェイは、`Accept`がそろっていないPOSTと、認証済みの単純なGETに応答する。認証とbrokerの許可検査は変わらない。

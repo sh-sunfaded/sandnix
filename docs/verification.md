@@ -49,11 +49,11 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 - MCPサーバの`go vet ./...`と`go test -race ./...`は、開発環境のGo 1.25.0で成功した。
 - CIでは、MCPサーバの固定コミットをGitHubから取得してビルドした。
 
-その後、MCPサーバを`7053c50`（v0.5.1、[sandnix-mcp-server#6](https://github.com/sh-sunfaded/sandnix-mcp-server/pull/6)）に更新した。同時に入った外部公開の仕組み（[sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)）は不採用とし、取り消した。取り消した後の構成は、開発環境（x86_64）で次を確認した（2026-12-25）。この構成のCIとARM64は未確認。
+その後、MCPサーバを`7053c50`（v0.5.1、[sandnix-mcp-server#6](https://github.com/sh-sunfaded/sandnix-mcp-server/pull/6)）に更新した。同時に入った外部公開の仕組み（[sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)）は不採用とし、取り消した。取り消した後の構成（[sandnix#13](https://github.com/sh-sunfaded/sandnix/pull/13)、コミット`3929a87`）は、次のとおり確認した（2026-12-25）。
 
-- 上の表の全検査と`tests/lint.sh`が、同じ項目数で成功した。
-- MCPサーバ`7053c50`の`gofmt`、`go vet ./...`、`go test -race ./...`が成功した。
-- 起動したゲートウェイは、`Accept`なしの`initialize`と認証済みのGETに200を返し、トークンがないGETと誤ったトークンのGETには401を返した。`oci_stop_instance`は拒否した。
+- 上の表の全検査が、開発環境とCIの両アーキテクチャで、同じ項目数（各175項目）で成功した（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51819478558)）。`tests/lint.sh`は開発環境とCIのx86_64で成功した。
+- MCPサーバ`7053c50`の`gofmt`、`go vet ./...`、`go test -race ./...`が、開発環境で成功した。
+- 開発環境で起動したゲートウェイは、`Accept`なしの`initialize`と認証済みのGETに200を返し、トークンがないGETと誤ったトークンのGETには401を返した。`oci_stop_instance`は拒否した。
 
 検査した内容は次のとおり。
 
