@@ -23,17 +23,24 @@ Oracle Cloudリソースは「にちか用」と「通常運用用」に分け�
 
 ## 固定バージョン
 
-- ビルド固定コミット: `e295f03e15a1fbe4f8e862e212a6f2c20aa0a8d240af41bce534c05daf65108d`
+- ビルド固定コミット: `fe0734ef4b5d58f9570d8b67a85ebdfaf69ed9b3fcde44ec40030b50b532e9f1`
 - Go: `go 1.25.0`
 - 公式MCP Go SDK: `v1.9.1`
 
 ## 現在の状態
 
-現在の実装は`ping`だけである。allowlist、承認ゲート、監査ログ、Oracle Cloudアクセスは今後の実装対象で、初期コミットのビルドとテストは未実行である。
+現在の実装は`ping`、デフォルト拒否のallowlist、承認ゲートの骨格、stderrへの監査ログ、Oracle Cloudのモックアダプタである。人間の承認経路は未実装のため、破壊的操作は常に拒否される。実際のOracle Cloudアクセスは今後の実装対象である。
+
+MCPサーバはワークロードとは別のイメージ`sandnix-mcp-broker`に組み込み、別コンテナで起動する。ワークロード内の`sandnix-mcp`コマンドがstdioの接続口で、supervisorのUnixソケットを経由してMCPサーバにつながる。
+
+| 受け渡し | 内容 |
+| --- | --- |
+| `SANDNIX_POLICY_FILE` | brokerイメージ内の許可ポリシー。`modules/oracle-access.nix`が宣言から生成する |
+| `SANDNIX_TOKEN_FILE` | supervisorがbrokerだけにマウントする短命トークン。`{"token", "scope": "nichika", "expiresAt"}`形式のJSON |
 
 ## 検証
 
-sandnix側の`tests/mcp-contract.sh`で、`ping`による接続確認、allowlist外の操作の拒否、未承認の破壊的操作の拒否、通常運用側へのアクセス拒否、トークン非混入を検査する。契約検査は実装予定である。
+sandnix側の`tests/mcp-contract.sh`で、`ping`による接続確認、allowlist外の操作の拒否、未承認の破壊的操作の拒否、通常運用側へのアクセス拒否、トークン非混入を検査する。結果は`docs/verification.md`に記録する。
 
 ## 変更管理
 
