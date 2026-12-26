@@ -26,6 +26,8 @@
                 { _module.args.pkgs = nixpkgs.legacyPackages.${system}; }
                 ./modules/declaration.nix
                 ./modules/base.nix
+                ./modules/runtimes.nix
+                ./modules/ai-cli.nix
                 ./modules/security.nix
                 ./modules/oracle-access.nix
                 ./modules/mcp.nix
@@ -89,6 +91,8 @@
           invalid = {
             unknownBase.base = "arch";
             unknownOption.typo = true;
+            unknownRuntime.runtimes = [ "cobol" ];
+            unknownAiCli.aiClis = [ "unknown" ];
             unknownTool.mcp.allowedTools = [ "shell_exec" ];
             tooMuchMemory.resources.memoryMiB = 65536;
             zeroCpus.resources.cpus = 0;

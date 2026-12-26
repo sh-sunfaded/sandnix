@@ -136,13 +136,16 @@ in
           trap ''' INT TERM HUP
           if [ ''${#pids[@]} -gt 0 ]; then kill "''${pids[@]}" 2>/dev/null || true; fi
           # Only containers of this session carry this label. Docker may still be
-          # creating or removing them, so repeat until they are gone.
+          # creating or removing them, so repeat until they are gone. The clients
+          # that start them end with them: killing a client earlier would hide a
+          # container that is still being created.
           for _ in $(seq 100); do
             containers=$("$SANDNIX_DOCKER" ps --all --quiet --filter "label=sandnix.session=$SANDNIX_SESSION") || true
             if [ -z "$containers$(jobs -pr)" ]; then break; fi
             xargs --no-run-if-empty "$SANDNIX_DOCKER" rm --force <<<"$containers" >/dev/null 2>&1 || true
             sleep 0.1
           done
+          jobs -pr | xargs --no-run-if-empty kill 2>/dev/null || true
           rm -rf "$SANDNIX_SESSION"
           if [ -n "$containers" ]; then echo "sandnix: containers remain: $containers" >&2; fi
         }
@@ -182,7 +185,6 @@ in
           # -d0: the log holds JSON lines, not socat's warnings.
           socat -d0 -t 10 EXEC:${broker} EXEC:${gateway} 2>>"$audit_log" &
           mcp_pid=$!
-          pids+=("$mcp_pid")
           for _ in $(seq 100); do
             if [ -S "$socket" ] || ! kill -0 "$mcp_pid" 2>/dev/null; then break; fi
             sleep 0.1
@@ -207,7 +209,6 @@ in
           --cidfile="$SANDNIX_SESSION/workload.cid" \
           ${lib.escapeShellArgs build.workloadArgs} \
           "$workload" "$@" <&0 &
-        pids+=($!)
         # wait, unlike a foreground command, lets a signal run the cleanup.
         wait $!
       '';
