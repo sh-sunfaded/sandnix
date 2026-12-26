@@ -78,17 +78,17 @@ GitHub Actions（`.github/workflows/ci.yml`）は、プルリクエストと`mai
 
 ### ステージ4の検証
 
-言語処理系とAI CLI（`modules/runtimes.nix`、`modules/ai-cli.nix`）を加え、停止処理を直した版を、開発環境で検査した（2026-12-26）。**この版は未pushで、CIではまだ検査していない。**
+言語処理系とAI CLI（`modules/runtimes.nix`、`modules/ai-cli.nix`）を加え、停止処理を直した版を、開発環境とCIで検査した（2026-12-26、[sandnix#18](https://github.com/sh-sunfaded/sandnix/pull/18)、コミット`100120e`）。プルリクエストのCI（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51938404909)）と、マージ後の`main`（`071b132`）のCI（[実行記録](https://github.com/sh-sunfaded/sandnix/actions/runs/51939021377)）は、どちらも全項目が成功した。
 
-| 検査 | 項目数 | x86_64 | ARM64（QEMU） |
-| --- | --- | --- | --- |
-| `tests/smoke.sh`（両系統） | 42 | 成功 | 成功 |
-| `tests/mcp-contract.sh`（両系統） | 136 | 成功 | 成功 |
-| `tests/tools.sh`（両系統） | 20 | 成功 | 成功 |
-| `tests/reproduce.sh`（両系統） | 7 | 成功 | 成功 |
-| `tests/lint.sh` | 4 | 成功 | 対象外 |
+| 検査 | 項目数 | 開発環境（x86_64） | 開発環境（ARM64、QEMU） | CI（x86_64） | CI（ARM64実機） |
+| --- | --- | --- | --- | --- | --- |
+| `tests/smoke.sh`（両系統） | 42 | 成功 | 成功 | 成功 | 成功 |
+| `tests/mcp-contract.sh`（両系統） | 136 | 成功 | 成功 | 成功 | 成功 |
+| `tests/tools.sh`（両系統） | 20 | 成功 | 成功 | 成功 | 成功 |
+| `tests/reproduce.sh`（両系統） | 7 | 成功 | 成功 | 成功 | 成功 |
+| `tests/lint.sh` | 4 | 成功 | 対象外 | 成功 | 対象外 |
 
-ARM64は、x86_64の開発環境でQEMUを使って実行した。バイナリとイメージが動くことの確認であり、実機での動作と性能、隔離の確認ではない。
+JVMとAI CLIの起動、隔離、制限は、CIのARM64実機でも確認した。サイズ、起動時間、メモリはARM64では測定していない。
 
 **言語処理系とAI CLI。** 既定のイメージにはどれも入らない。宣言すると、Java、Scala、Python、Node.jsで小さなプログラムが動き、Codex CLIとGemini CLIの`--version`が成功する。Javaのヒープの上限は、コンテナのメモリ上限（4GiB）から決まる。非rootと外部接続の遮断は変わらず、起動した人の環境変数にあるAPIキーはワークロードに届かない。AI CLIからモデルへの接続は、外部接続がないため確認していない。
 

@@ -11,7 +11,7 @@
 - [sandnix#11](https://github.com/sh-sunfaded/sandnix/pull/11)の外部公開の仕組みは不採用とし、取り消した。外部公開は行っていない。
 - [sandnix-mcp-server#6](https://github.com/sh-sunfaded/sandnix-mcp-server/pull/6)は採用した。ゲートウェイは、`Accept`がそろっていないPOSTと、認証済みの単純なGETに応答する。認証とbrokerの許可検査は変わらない。
 - Oracle Cloudへのアクセスはモックである。
-- 言語処理系とAI CLIを宣言で選べるようにし、停止処理の隙間を直した。**開発環境だけで検査した未pushの変更である**（[詳細](verification.md#ステージ4の検証)）。
+- 言語処理系とAI CLIを宣言で選べるようにし、停止処理の隙間を直した。[sandnix#18](https://github.com/sh-sunfaded/sandnix/pull/18)のCIと、マージ後の`main`（`071b132`）のCIは、x86_64とARM64の各205項目とlintがすべて成功した（[詳細](verification.md#ステージ4の検証)）。
 
 ## 維持するセキュリティ方針
 
