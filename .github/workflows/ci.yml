@@ -44,5 +44,7 @@ jobs:
         if: success() || failure()
         env:
           BASES: rhel
+      - run: tests/tools.sh
+        if: success() || failure()
       - run: tests/reproduce.sh
         if: success() || failure()

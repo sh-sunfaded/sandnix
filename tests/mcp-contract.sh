@@ -183,7 +183,19 @@ echo "# a slow container runtime"
 cat >"$tmp/slow-docker" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  run*--cidfile=*) sleep 2 ;;
+  run*--cidfile=*)
+    # Docker may finish starting a container whose client has been killed.
+    if [ -n "${DETACH_START:-}" ]; then
+      for arg; do
+        shift
+        case $arg in --cidfile=*) ;; *) set -- "$@" "$arg" ;; esac
+      done
+      (sleep 0.5; exec docker "$@") &
+      wait
+      exit
+    fi
+    sleep 2
+    ;;
   rm*)
     (sleep 1; exec docker "$@") >/dev/null 2>&1 &
     echo "removal is already in progress" >&2
@@ -198,9 +210,15 @@ start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
 early=$(own_containers | wc -l)
 check "a command waits for the workload to start" "$early $(run 'echo early')" '^2 0 false early$'
 wait_containers 3
+remaining() {
+  docker ps -aq --filter "label=sandnix.session" | xargs -r docker inspect -f '{{index .Config.Labels "sandnix.session"}}' 2>/dev/null | grep -c "^$XDG_RUNTIME_DIR/"
+}
 stop_session
-check "stopping waits until the containers are gone" \
-  "$(docker ps -aq --filter "label=sandnix.session" | xargs -r docker inspect -f '{{index .Config.Labels "sandnix.session"}}' 2>/dev/null | grep -c "^$XDG_RUNTIME_DIR/")" '^0$'
+check "stopping waits until the containers are gone" "$(remaining)" '^0$'
+DETACH_START=1 start_session "$supervisor" "${gateway_args[@]}" -- sleep 300
+stop_session
+sleep 1
+check "stopping during the start leaves no workload" "$(remaining)" '^0$'
 unset SANDNIX_DOCKER
 
 echo "# audit log and secrets"

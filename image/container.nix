@@ -9,9 +9,27 @@ let
   workloadFiles = pkgs.runCommand "sandnix-workload-files" { } ''
     mkdir -p $out/etc/sandnix
     ln -s ${
-      pkgs.writeText "declaration.json" (builtins.toJSON { inherit (cfg) base resources network; })
+      pkgs.writeText "declaration.json" (
+        builtins.toJSON {
+          inherit (cfg)
+            base
+            resources
+            network
+            runtimes
+            aiClis
+            ;
+        }
+      )
     } $out/etc/sandnix/declaration.json
   '';
+
+  # Not in contents: that would replace /bin, too.
+  tools = pkgs.buildEnv {
+    name = "sandnix-tools";
+    paths = build.runtimes ++ build.aiClis;
+    pathsToLink = [ "/bin" ];
+  };
+  toolsPath = pkgs.lib.optionalString (build.runtimes ++ build.aiClis != [ ]) "${tools}/bin:";
 in
 {
   build = {
@@ -23,7 +41,7 @@ in
         User = build.workloadUser;
         WorkingDir = "/home/nichika";
         Env = [
-          "PATH=/usr/local/bin:/usr/bin:/bin"
+          "PATH=${toolsPath}/usr/local/bin:/usr/bin:/bin"
           "HOME=/home/nichika"
           "LANG=C.UTF-8"
         ];

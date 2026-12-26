@@ -16,6 +16,33 @@ in
         description = "Userland family of the workload image.";
       };
 
+      runtimes = mkOption {
+        type = types.listOf (
+          types.enum [
+            "java"
+            "scala"
+            "python"
+            "nodejs"
+          ]
+        );
+        default = [ ];
+        description = "Language runtimes to add to the workload image.";
+      };
+
+      aiClis = mkOption {
+        type = types.listOf (
+          types.enum [
+            "codex"
+            "gemini"
+          ]
+        );
+        default = [ ];
+        description = ''
+          AI command-line tools to add to the workload image. They cannot reach
+          their services while `network` is `none`, and get no API key.
+        '';
+      };
+
       resources = {
         cpus = mkOption {
           type = types.ints.between 1 4;
